@@ -1,15 +1,15 @@
 {
   "name": "cast-app",
-  "productName": "Cast to Fire TV",
-  "version": "0.2.0",
-  "description": "Mirror your PC screen and audio to a Fire TV Stick over the local network",
+  "productName": "Nav Cast",
+  "version": "0.3.0",
+  "description": "Mirror your screen and sound between a PC, a Fire TV and an Android phone over the local network",
   "private": true,
   "license": "MIT",
   "main": "electron/main.js",
   "scripts": {
     "start": "node server.js",
     "app": "electron .",
-    "pack": "electron-packager . CastApp --platform=win32 --arch=x64 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.ico --ignore=\"^/(dist|dist-new|android|release|docs|README.md|assets/logo)\"",
+    "pack": "electron-packager . NavCast --platform=win32 --arch=x64 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.ico --ignore=\"^/(dist|dist-new|android|release|docs|README.md|assets/logo)\"",
     "installer": "electron-builder --win nsis"
   },
   "dependencies": {
@@ -22,8 +22,8 @@
   },
   "build": {
     "appId": "com.example.cast.pc",
-    "productName": "Cast to Fire TV",
-    "executableName": "CastApp",
+    "productName": "Nav Cast",
+    "executableName": "NavCast",
     "asar": false,
     "directories": {
       "output": "installer"
@@ -53,10 +53,10 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Cast to Fire TV",
+      "shortcutName": "Nav Cast",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
-      "artifactName": "Cast-to-Fire-TV-Setup-${version}.exe"
+      "artifactName": "Nav-Cast-Setup-${version}.exe"
     }
   }
 }

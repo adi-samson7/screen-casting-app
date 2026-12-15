@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cast Receiver</title>
+<title>Nav Cast</title>
+<link rel="icon" type="image/png" href="logo.png">
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
   video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
@@ -11,6 +12,8 @@
   #code { font-size: clamp(36px, 15vw, 140px); letter-spacing: .17em; margin-right: -.17em; font-weight: 700; }
   #hint { font-size: clamp(13px, 3.3vw, 30px); color: #9aa; text-align: center; line-height: 1.5; }
   #hint2 { font-size: clamp(12px, 2.8vw, 26px); color: #9aa; }
+  #info { position: fixed; left: 12px; bottom: 12px; z-index: 5; display: none; font: 12px/1.5 system-ui, sans-serif; color: #e8f6ff;
+          background: rgba(6, 10, 21, .62); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 6px 10px; pointer-events: none; }
   #status { position: fixed; bottom: 12px; right: 16px; font-size: clamp(11px, 2.3vw, 20px); color: #678; }
 </style>
 </head>
@@ -22,6 +25,7 @@
   <div id="hint2"></div>
 </div>
 <button id="soundBtn" style="display:none;position:fixed;top:40px;left:50%;transform:translateX(-50%);z-index:9;font-size:clamp(16px,5vw,40px);padding:clamp(10px,3vw,24px) clamp(16px,6vw,48px);border-radius:16px;border:4px solid #ff9900;background:#222;color:#fff">🔊 Press Select to enable sound</button>
+<div id="info"></div>
 <div id="status">connecting…</div>
 
 <script>
@@ -29,7 +33,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const embedded = params.has('embed');          // inside the PC app's Receive tab (phone -> PC)
 const myName = params.get('name');              // shown to the sender as "Casting to <name>"
-if (embedded) $('hint').innerHTML = 'On your phone open <b>Cast Sender</b>,<br>choose this PC and enter the code';
+if (embedded) $('hint').innerHTML = 'On your phone open <b>Nav Cast</b>,<br>choose this PC and enter the code';
 const soundBtn = $('soundBtn');
 const video = $('v'), idle = $('idle'), codeEl = $('code'), statusEl = $('status');
 $('hint2').textContent = location.host;
@@ -75,6 +79,7 @@ function connect() {
     else if (m.type === 'offer') await handleOffer(m);
     else if (m.type === 'candidate' && pc) { try { await pc.addIceCandidate(m.candidate); } catch {} }
     else if (m.type === 'audio-output') { tvMuted = !!m.muted; tvVolume = Math.max(0, Math.min(1, m.volume)); applyAudio(); showAudioBadge(); }
+    else if (m.type === 'stats-visible') setInfo(!!m.show);
     else if (m.type === 'bye') resetPeer();
   };
 }
@@ -94,7 +99,7 @@ async function handleOffer(m) {
     }
     applyAudio();
     video.style.display = 'block'; idle.style.display = 'none';
-    try { if (window.parent !== window) parent.postMessage({ cast: 'receiving' }, location.origin); } catch {}   // lets the PC app jump to the Receive tab
+    tellParent({ cast: 'receiving' });   // lets the PC app jump to the Receive tab and show its Stop button
     video.play().catch((err) => { statusEl.textContent = 'play blocked: ' + err.name + ' - press OK on remote'; });
     statusEl.textContent = 'receiving stream…';
   };
@@ -111,7 +116,10 @@ async function handleOffer(m) {
 }
 
 function resetPeer() {
+  const wasReceiving = !!video.srcObject;
   if (pc) { pc.close(); pc = null; }
+  if (wasReceiving) tellParent({ cast: 'idle' });
+  $('info').style.display = 'none';
   video.srcObject = null;
   video.style.display = 'none'; idle.style.display = 'flex';
   if (ws && ws.readyState === 1) statusEl.textContent = 'ready';
@@ -136,6 +144,39 @@ document.addEventListener('dblclick', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {});
 });
+
+// ---- talking to the PC app around this page (Receive tab) ----
+function tellParent(msg) { try { if (window.parent !== window) parent.postMessage(msg, location.origin); } catch {} }
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data) return;
+  if (e.data.cast === 'stop') {          // "Stop casting" in the PC app: tell the phone, then drop the stream
+    if (pc && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'bye' }));
+    resetPeer(); statusEl.textContent = 'Stopped';
+  } else if (e.data.cast === 'info') setInfo(!!e.data.show);
+});
+
+// ---- stream info (resolution, fps, bitrate, decoder): off by default ----
+let showInfo = false, lastBytes = 0, lastAt = 0;
+function setInfo(on) { showInfo = on; if (!on) $('info').style.display = 'none'; }
+setInterval(async () => {
+  const box = $('info');
+  if (!showInfo || !pc || !video.srcObject) { box.style.display = 'none'; return; }
+  try {
+    const rep = await pc.getStats();
+    let line = '', audio = '';
+    rep.forEach((st) => {
+      if (st.type !== 'inbound-rtp') return;
+      if (st.kind === 'video') {
+        const now = st.timestamp, kbps = lastAt ? ((st.bytesReceived - lastBytes) * 8) / (now - lastAt) : 0;
+        lastBytes = st.bytesReceived; lastAt = now;
+        const codec = ((rep.get(st.codecId) || {}).mimeType || '').replace('video/', '');
+        line = `${st.frameWidth || 0}×${st.frameHeight || 0} · ${Math.round(st.framesPerSecond || 0)} fps · ${(kbps / 1000).toFixed(1)} Mbps · ${codec}` +
+          (st.decoderImplementation ? ` · ${st.decoderImplementation}` : '');
+      } else if (st.kind === 'audio') audio = ' · sound on';
+    });
+    box.textContent = line + audio; box.style.display = line ? 'block' : 'none';
+  } catch { box.style.display = 'none'; }
+}, 1000);
 
 connect();
 </script>

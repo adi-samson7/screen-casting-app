@@ -28,7 +28,7 @@ import com.example.cast.core.PcDiscovery
 import com.example.cast.core.RadarView
 
 /**
- * Cast Sender: casts this phone's screen to a PC.
+ * Nav Cast (phone): casts this phone's screen to a PC.
  *   1. Home: lists the PCs on the Wi-Fi (found by UDP broadcast), or type an address.
  *   2. Pair: enter the 6-digit code shown in the PC app's "Receive" tab, pick a quality.
  *   3. Casting: live status and a Stop button (the notification has one too).
@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private var castTitle: TextView? = null
     private var castLive: TextView? = null
     private var testSoundBtn: View? = null
+    private var infoBtn: TextView? = null
     private var castOutput: OutputRow? = null
     private var pairOutputView: View? = null
     private var outputMode = "both"          // where the sound plays: "phone", "pc" or "both"
@@ -150,7 +151,7 @@ class MainActivity : Activity() {
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(ImageView(this).apply { setImageResource(R.drawable.logo) }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(12) })
-        top.addView(TextView(this).apply { text = "Cast Sender"; textSize = 20f; setTextColor(Glass.TEXT); typeface = Glass.light; letterSpacing = 0.08f })
+        top.addView(TextView(this).apply { text = "Nav Cast"; textSize = 20f; setTextColor(Glass.TEXT); typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD); letterSpacing = 0.02f })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val (ssid, band) = Glass.wifi(this)
         top.addView(Glass.chip(this, listOf(band, ssid).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Wi-Fi" }))
@@ -241,7 +242,7 @@ class MainActivity : Activity() {
         col.addView(TextView(this).apply { text = "Casting to"; textSize = 15f; setTextColor(Glass.SUB); setPadding(0, dp(28), 0, 0) })
         col.addView(TextView(this).apply { text = name; textSize = 30f; setTextColor(Glass.TEXT); typeface = Glass.light; setSingleLine(true) })
         col.addView(TextView(this).apply {
-            text = "On that PC open the Cast app, go to the Receive tab and enter the 6-digit code shown there."
+            text = "On that PC open Nav Cast, go to the Receive tab and enter the 6-digit code shown there."
             textSize = 15f; setTextColor(Glass.SUB); setLineSpacing(0f, 1.15f); setPadding(0, dp(14), 0, dp(22))
         })
 
@@ -345,7 +346,7 @@ class MainActivity : Activity() {
         if (requestCode == REQ_NOTIFY || requestCode == REQ_MIC) nextStep()
     }
 
-    /** The system dialog: "Start recording or casting with Cast Sender?" */
+    /** The system dialog: "Start recording or casting with Nav Cast?" */
     private fun askScreenCapture() {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
@@ -382,6 +383,12 @@ class MainActivity : Activity() {
         card.addView(castTitle)
         castLive = TextView(this).apply { textSize = 13f; setTextColor(Glass.SUB); gravity = Gravity.CENTER }
         card.addView(castLive)
+        // stream info (resolution, fps, bitrate, encoder): off by default, can be switched while casting
+        infoBtn = Glass.chip(this, "").apply {
+            textSize = 13f; isFocusable = true; isClickable = true
+            setOnClickListener { prefs.edit().putBoolean("streamInfo", !prefs.getBoolean("streamInfo", false)).apply(); refreshCasting() }
+        }
+        card.addView(infoBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         // where the sound plays (only while sound is really being sent); changes take effect at once
         castOutput = soundOutputRow(CastState.output) { m ->
             outputMode = m; prefs.edit().putString("output", m).apply()
@@ -412,7 +419,10 @@ class MainActivity : Activity() {
     private fun refreshCasting() {
         val live = CastState.phase == CastState.Phase.CASTING
         castTitle?.text = if (live) "Casting to ${CastState.target}" else "Connecting to ${CastState.target.ifEmpty { targetName }}…"
-        castLive?.text = if (live) CastState.detail.ifEmpty { "Live" } else "Waiting for the PC"
+        val info = prefs.getBoolean("streamInfo", false)
+        castLive?.text = if (!live) "Waiting for the PC" else if (info) CastState.detail.ifEmpty { "Live" } else "Live"
+        infoBtn?.text = if (info) "Stream info: On" else "Stream info: Off"
+        infoBtn?.visibility = if (live) View.VISIBLE else View.GONE
         testSoundBtn?.visibility = if (CastState.audioOn) View.VISIBLE else View.GONE
         castOutput?.let { it.view.visibility = if (CastState.audioOn) View.VISIBLE else View.GONE; it.select(CastState.output) }
     }

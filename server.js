@@ -79,8 +79,11 @@ async function describeAddresses() {
       const kind = virtual ? 'Virtual adapter' : /wi-?fi|wlan|wireless/i.test(name) ? 'Wi-Fi' : /ethernet|^eth|^en\d|lan/i.test(name) ? 'Ethernet' : 'Network';
       out.push({ address: i.address, name, kind, virtual, recommended: false });
     }
-  out.sort((a, b) => (a.address === primary ? -1 : b.address === primary ? 1 : 0) || (a.virtual - b.virtual));
-  if (out.length && !out[0].virtual) out[0].recommended = true;      // the route's address, or else the first real adapter
+  // Real adapters first: with a VPN on, the internet route goes through the VPN's virtual adapter, which other devices on
+  // the Wi-Fi cannot reach. Among real adapters, the route's one wins, then Wi-Fi, then Ethernet.
+  const rank = (d) => (d.virtual ? 100 : 0) + (d.address === primary ? 0 : 10) + ({ 'Wi-Fi': 0, Ethernet: 1 }[d.kind] ?? 2);
+  out.sort((a, b) => rank(a) - rank(b));
+  if (out.length && !out[0].virtual) out[0].recommended = true;      // the best real adapter
   return out;
 }
 

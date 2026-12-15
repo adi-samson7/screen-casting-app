@@ -3,76 +3,269 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cast to Fire TV</title>
+<title>Nav Cast</title>
 <link rel="icon" type="image/png" href="logo.png">
 <style>
-  /* no visible scroll bar (the page still scrolls with the wheel / touchpad) */
-  html { scrollbar-width: none; }
+  /* "Liquid glass", in the style of the phone and TV apps: slowly drifting colour light behind clear glass panels
+     with a bright gradient rim and a gloss highlight. Text stays at regular weights or heavier, so it is sharp at any Windows scaling. */
+  :root {
+    --text: #fff; --sub: rgba(235,242,255,.82); --faint: rgba(225,235,255,.62);
+    --accent: #5EEAD4; --teal: #2DD4BF; --red: #E5484D;
+    --ink: #03231F;                                     /* dark text on the bright teal: much crisper than white */
+    --glass: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.045));
+    --glass-hi: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.08));
+    --gloss: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 0 rgba(255,255,255,.10), inset 0 14px 24px -16px rgba(255,255,255,.30);
+    --liquid-teal: linear-gradient(180deg, #7FF3E1 0%, #2DD4BF 48%, #17A493 100%);
+    --liquid-red: linear-gradient(180deg, #FF8A8E 0%, #E5484D 50%, #B42E3A 100%);
+  }
+  html { scrollbar-width: none; background: #050914; }  /* no visible scroll bar; the wheel still scrolls */
   ::-webkit-scrollbar { display: none; }
-  body { font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; justify-content: center; padding: 60px 16px; }
-  .card { background: #1b1b1f; border-radius: 16px; padding: 32px; width: 380px; box-shadow: 0 8px 30px #0008; }
-  h1 { margin: 0 0 6px; font-size: 22px; }
-  p { color: #9a9aa5; margin: 0 0 22px; font-size: 14px; }
-  input { width: 100%; box-sizing: border-box; font-size: 28px; letter-spacing: 8px; text-align: center; padding: 12px; border-radius: 10px; border: 1px solid #333; background: #0e0e10; color: #fff; }
-  button { width: 100%; margin-top: 14px; padding: 14px; font-size: 16px; border: 0; border-radius: 10px; cursor: pointer; background: #ff9900; color: #111; font-weight: 600; }
-  button.stop { background: #e5484d; color: #fff; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 14px 14px 24px; display: flex; justify-content: center; align-items: flex-start;
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 14px; color: var(--text);
+    text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+  }
+  h1, .hero, #code { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+
+  /* ---- the light behind the glass: soft colour orbs that drift slowly (paused while casting) ---- */
+  .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: linear-gradient(140deg, #050914 0%, #0B1430 55%, #120F2E 100%); }
+  .bg i { position: absolute; border-radius: 50%; will-change: transform; animation: drift 26s ease-in-out infinite alternate; }
+  .bg i:nth-child(1) { width: 75vmax; height: 75vmax; left: -30vmax; top: -28vmax; background: radial-gradient(circle, rgba(20,184,166,.62), transparent 64%); }
+  .bg i:nth-child(2) { width: 80vmax; height: 80vmax; right: -34vmax; bottom: -32vmax; background: radial-gradient(circle, rgba(124,92,255,.58), transparent 64%); animation-duration: 32s; animation-delay: -9s; }
+  .bg i:nth-child(3) { width: 55vmax; height: 55vmax; right: -16vmax; top: -24vmax; background: radial-gradient(circle, rgba(59,130,246,.50), transparent 64%); animation-duration: 22s; animation-delay: -4s; }
+  .bg i:nth-child(4) { width: 50vmax; height: 50vmax; left: -18vmax; bottom: -22vmax; background: radial-gradient(circle, rgba(236,72,153,.32), transparent 64%); animation-duration: 29s; animation-delay: -15s; }
+  @keyframes drift { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(9vw, 7vh) scale(1.12); } 100% { transform: translate(-6vw, 12vh) scale(.94); } }
+  body.casting .bg i { animation-play-state: paused; }  /* no extra GPU work while the screen is being captured */
+  @media (prefers-reduced-motion: reduce) { .bg i { animation: none; } }
+
+  /* ---- glass surface: clear body, gradient rim (brighter top-left and bottom-right), gloss on top ---- */
+  .glass {
+    position: relative; background: var(--glass); border: 0;
+    box-shadow: var(--gloss), 0 10px 30px rgba(0,0,0,.28), 0 1px 3px rgba(0,0,0,.25);
+    backdrop-filter: blur(26px) saturate(185%) brightness(1.06); -webkit-backdrop-filter: blur(26px) saturate(185%) brightness(1.06);
+  }
+  .glass::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,255,255,.80), rgba(255,255,255,.16) 28%, rgba(255,255,255,.05) 55%, rgba(255,255,255,.22) 80%, rgba(255,255,255,.60));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  /* the outer card is only a light tint, so the panels inside it refract the moving light directly */
+  .card.glass { width: 100%; max-width: 460px; border-radius: 36px; padding: 22px 22px 20px;
+                background: linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.02));
+                backdrop-filter: none; -webkit-backdrop-filter: none;
+                box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 30px 80px rgba(0,0,0,.45); }
+
+  /* top bar: logo + name on the left, this PC as a chip on the right (like the phone app) */
+  .top { display: flex; align-items: center; gap: 12px; }
+  .top img { width: 42px; height: 42px; border-radius: 11px; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .top h1 { margin: 0; font-size: 23px; font-weight: 700; letter-spacing: .01em; }
+  .chip { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--sub); padding: 7px 14px; border-radius: 40px; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+
+  p { color: var(--sub); margin: 0 0 18px; font-size: 14px; line-height: 1.55; }
+  p b, li b { color: var(--text); font-weight: 700; }
+  .hero { font-size: 28px; font-weight: 600; letter-spacing: -.01em; margin: 22px 0 6px; }
+  .label { font-size: 13px; font-weight: 600; color: var(--sub); margin: 20px 0 8px 4px; }
+  .note { font-size: 12px; color: var(--faint); line-height: 1.5; }
+
+  button { position: relative; font: inherit; font-weight: 600; color: #fff; cursor: pointer; border: 0; background: var(--glass);
+           box-shadow: var(--gloss), 0 0 0 1px rgba(255,255,255,.18), 0 4px 12px rgba(0,0,0,.2);
+           backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%);
+           border-radius: 40px; padding: 10px 18px; transition: background .2s, box-shadow .2s, color .2s; }
+  button:hover { background: var(--glass-hi); }
+  button:active { filter: brightness(.92); }
+  button:focus-visible { outline: none; box-shadow: var(--gloss), 0 0 0 2px rgba(255,255,255,.95); }
   button:disabled { opacity: .5; cursor: default; }
-  #status { margin-top: 16px; font-size: 14px; color: #9a9aa5; min-height: 20px; text-align: center; }
-  .panel { margin-top: 18px; padding: 12px 14px; background: #0e0e10; border-radius: 10px; }
-  .row { display: grid; grid-template-columns: 1fr auto 110px 38px; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; color: #bbb; }
-  .row input[type=range] { padding: 0; width: 100%; accent-color: #ff9900; }
-  .mute { width: 34px; margin: 0; padding: 4px; font-size: 16px; background: #26262c; border-radius: 8px; }
-  .mute.off { opacity: .5; }
-  .pct { text-align: right; font-size: 12px; color: #9a9aa5; }
-  .note { font-size: 11px; color: #6c6c78; }
-  body.hideinfo #enc, body.hideinfo #diag { display: none; }
+  .on-teal, button.primary { background: var(--liquid-teal) !important; color: var(--ink) !important; font-weight: 700;
+           box-shadow: inset 0 1px 1px rgba(255,255,255,.85), inset 0 -3px 8px rgba(0,60,50,.25), 0 0 0 1px rgba(255,255,255,.35), 0 8px 22px rgba(45,212,191,.32) !important; }
+  button.primary { width: 100%; margin-top: 20px; padding: 15px; font-size: 17px; font-weight: 700; }
+  button.primary:hover { filter: brightness(1.06); }
+  button.stop, button.primary.stop { background: var(--liquid-red) !important; color: #fff !important; text-shadow: 0 1px 1px rgba(80,0,10,.45);
+           box-shadow: inset 0 1px 1px rgba(255,255,255,.7), inset 0 -3px 8px rgba(80,0,10,.3), 0 0 0 1px rgba(255,255,255,.3), 0 8px 22px rgba(229,72,77,.32) !important; }
+
+  /* tabs: a glass bar with a liquid teal pill that slides to the chosen tab */
+  .tabs { display: flex; gap: 4px; padding: 5px; border-radius: 40px; margin: 18px 0 4px; }
+  .tab-ind { position: absolute; top: 5px; bottom: 5px; left: 0; width: 0; border-radius: 40px; z-index: 0; background: var(--liquid-teal);
+             box-shadow: inset 0 1px 1px rgba(255,255,255,.85), inset 0 -3px 8px rgba(0,60,50,.25), 0 6px 18px rgba(45,212,191,.35);
+             transition: transform .5s cubic-bezier(.34, 1.45, .5, 1), width .5s cubic-bezier(.34, 1.45, .5, 1); }
+  button.tab { flex: 1; z-index: 1; background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+               color: var(--sub); padding: 10px 6px; font-size: 14px; }
+  button.tab:hover { background: transparent; color: #fff; }
+  button.tab.on { color: var(--ink); font-weight: 700; }
   section[hidden] { display: none; }
-  label select { min-width: 0; max-width: 100%; }
-  .tabs { display: flex; gap: 4px; background: #0e0e10; border-radius: 12px; padding: 4px; margin: 14px 0 20px; }
-  button.tab { margin: 0; padding: 9px; font-size: 14px; background: transparent; color: #9a9aa5; border-radius: 9px; font-weight: 500; }
-  button.tab.on { background: #26262c; color: #fff; }
-  ol.steps { color: #9a9aa5; font-size: 14px; line-height: 1.55; padding-left: 20px; margin: 0 0 14px; }
-  ol.steps b { color: #ddd; font-weight: 600; }
-  .addr { display: flex; gap: 8px; align-items: center; margin: 8px 0; background: #0e0e10; border-radius: 10px; padding: 8px 8px 8px 12px; }
-  .addr code { flex: 1; font-size: 12px; color: #cfcfd6; word-break: break-all; }
-  button.copy { width: auto; margin: 0; padding: 8px 14px; font-size: 13px; background: #26262c; color: #eee; font-weight: 500; }
-  button.copy.done { background: #1f6f4a; color: #fff; }
-  .addr.rec { border: 1px solid #ff990066; }
-  .addr .col { flex: 1; min-width: 0; }
-  .tag { display: block; font-size: 11px; color: #6c6c78; margin-top: 3px; }
-  .addr.rec .tag { color: #ff9900; }
-  details.more { margin: 10px 0 4px; }
-  details.more summary { cursor: pointer; font-size: 12px; color: #8a8a96; margin-bottom: 4px; }
-  .rxbox { background: #000; border-radius: 12px; overflow: hidden; height: 330px; }
+
+  .codebox { border-radius: 28px; }
+  #code { width: 100%; display: block; background: transparent; border: 0; border-radius: 28px; outline: none;
+          font-size: 38px; font-weight: 600; line-height: 1; letter-spacing: .28em; text-indent: .28em;
+          text-align: center; color: #fff; padding: 18px 16px; }
+  #code::placeholder { color: rgba(255,255,255,.4); font-weight: 400; }
+  .codebox:focus-within { box-shadow: var(--gloss), 0 0 0 2px rgba(94,234,212,.85), 0 0 26px rgba(45,212,191,.3); }
+
+  /* quality: a row of pills, like the phone app */
+  .pills { display: flex; gap: 8px; }
+  .pills button { flex: 1; padding: 11px 4px; font-size: 13px; }
+  #qdesc { margin: 8px 0 0 4px; }
+
+  /* option rows with an On / Off pill */
+  .opt { display: flex; align-items: center; gap: 12px; border-radius: 26px; padding: 11px 11px 11px 18px; margin-top: 10px; cursor: pointer; }
+  .opt .txt { flex: 1; font-size: 15px; font-weight: 600; }
+  .opt .txt small { display: block; font-size: 12px; font-weight: 400; color: var(--faint); margin-top: 2px; }
+  input.sw { appearance: none; -webkit-appearance: none; margin: 0; flex: none; width: 68px; height: 36px; border-radius: 40px; cursor: pointer; border: 0;
+             background: rgba(255,255,255,.10); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 1px rgba(255,255,255,.2);
+             display: grid; place-items: center; font: 700 13px "Segoe UI", system-ui, sans-serif; color: rgba(255,255,255,.85); transition: background .2s; }
+  input.sw::before { content: "Off"; }
+  input.sw:checked { background: var(--liquid-teal); color: var(--ink);
+             box-shadow: inset 0 1px 1px rgba(255,255,255,.85), inset 0 -3px 8px rgba(0,60,50,.25), 0 0 0 1px rgba(255,255,255,.35), 0 5px 14px rgba(45,212,191,.3); }
+  input.sw:checked::before { content: "On"; }
+  input.sw:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff; }
+
+  /* sound panel */
+  .panel { border-radius: 26px; padding: 12px 16px; margin-top: 10px; }
+  .row { display: grid; grid-template-columns: 1fr auto 104px 40px; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; font-weight: 600; }
+  .row input[type=range] { width: 100%; accent-color: var(--teal); margin: 0; }
+  button.mute { width: 38px; height: 38px; padding: 0; font-size: 16px; border-radius: 50%; }
+  button.mute.off { opacity: .55; }
+  .pct { text-align: right; font-size: 12px; font-weight: 600; color: var(--sub); font-variant-numeric: tabular-nums; }
+
+  #status { margin-top: 14px; font-size: 14px; font-weight: 600; color: var(--sub); min-height: 20px; text-align: center; }
+  .info { margin-top: 8px; font-size: 12px; color: var(--faint); text-align: center; line-height: 1.5; }
+  body.hideinfo #enc, body.hideinfo #diag { display: none; }
+
+  /* receive tab */
+  .rxbox { border-radius: 24px; overflow: hidden; height: 320px; background: #000; margin-top: 4px;
+           box-shadow: 0 0 0 1px rgba(255,255,255,.25), 0 12px 30px rgba(0,0,0,.4); }
   .rxbox iframe { width: 100%; height: 100%; border: 0; display: block; }
-  button.link { background: none; color: #ff9900; width: auto; padding: 4px 0; margin: 8px 0 0; font-size: 13px; font-weight: 500; }
-  label { display: flex; gap: 8px; align-items: center; margin-top: 14px; font-size: 14px; color: #bbb; }
+  .btnrow { display: flex; gap: 10px; margin-top: 12px; }
+  .btnrow button { flex: 1; padding: 12px; font-size: 15px; }
+  .btnrow button[hidden] { display: none; }
+
+  /* browser tab */
+  ol.steps { color: var(--sub); font-size: 14px; line-height: 1.65; padding-left: 20px; margin: 0 0 14px; }
+  .addr { display: flex; gap: 10px; align-items: center; margin: 8px 0; border-radius: 22px; padding: 11px 11px 11px 16px; }
+  .addr.rec { box-shadow: var(--gloss), 0 0 0 1px rgba(94,234,212,.6), 0 8px 24px rgba(45,212,191,.15); }
+  .addr .col { flex: 1; min-width: 0; }
+  .addr code { font: 600 12.5px "Cascadia Mono", Consolas, monospace; color: var(--text); word-break: break-all; }
+  .tag { display: block; font-size: 11px; font-weight: 600; color: var(--faint); margin-top: 4px; }
+  .addr.rec .tag { color: var(--accent); }
+  button.copy { padding: 8px 16px; font-size: 13px; flex: none; }
+  button.copy.done { background: var(--liquid-teal); color: var(--ink); }
+  details.more { margin: 10px 0 4px; }
+  details.more summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--sub); margin: 0 0 4px 4px; }
+  button.link { background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--accent); padding: 4px 0; margin-top: 10px; font-size: 13px; }
+  button.link:hover { background: none; text-decoration: underline; }
+
+  /* ================= responsive layout ================= */
+  .set-title { margin-top: 20px; }
+  .wide-only { display: none; }
+  @media (min-width: 900px) { .wide-only { display: inline; } .narrow-only { display: none; } }
+  section:not([hidden]).split { display: block; }
+
+  /* small windows / phones: tighter spacing so nothing overflows */
+  @media (max-width: 420px) {
+    body { padding: 8px 8px 16px; }
+    .card.glass { padding: 16px 14px; border-radius: 28px; }
+    .hero { font-size: 24px; }
+    .pills { gap: 6px; } .pills button { font-size: 12px; padding: 10px 2px; }
+    .row { grid-template-columns: 1fr auto 76px 36px; gap: 8px; font-size: 13px; }
+    #code { font-size: 32px; letter-spacing: .2em; text-indent: .2em; }
+    .chip { display: none; }
+  }
+
+  /* medium windows: one wider column */
+  @media (min-width: 640px) {
+    body { padding: 20px 20px 28px; }
+    .card.glass { max-width: 620px; padding: 26px 28px 24px; }
+  }
+
+  /* wide windows (maximized / full screen): header in one row, each tab split into two columns */
+  @media (min-width: 900px) {
+    body { padding: 24px 28px 32px; align-items: center; }   /* centred on tall screens; still scrolls if taller */
+    .card.glass { max-width: 1240px; padding: 26px 34px 30px; border-radius: 40px; }
+    .head { display: flex; align-items: center; gap: 14px; }
+    .head .top { display: contents; }
+    .head .tabs { order: 3; width: 470px; flex: none; margin: 0 auto; }
+    .head .chip { order: 4; margin-left: 0; max-width: 240px; }
+    .head h1 { order: 2; } .head img { order: 1; }
+    .hero { font-size: 34px; margin-top: 30px; }
+
+    section:not([hidden]).split { display: grid; column-gap: 40px; align-items: start; }
+
+    /* TV App: code + quality + Start on the left, settings + sound on the right */
+    .split-app { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "main set" "go set"; }
+    .a-main { grid-area: main; } .a-go { grid-area: go; } .a-set { grid-area: set; }
+    .a-set { margin-top: 30px; padding: 6px 22px 22px; border-radius: 32px; background: rgba(255,255,255,.035);
+             box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 0 0 1px rgba(255,255,255,.08); }
+    .a-set .set-title { font-size: 15px; color: var(--text); margin-top: 18px; }
+    #code { font-size: 46px; padding: 24px 16px; }
+
+    /* Receive: big picture on the left, controls on the right */
+    .split-rx { grid-template-columns: minmax(0, 1fr) 320px; }
+    .split-rx .rxbox { height: max(360px, calc(100vh - 270px)); }
+    .r-side { margin-top: 30px; padding-top: 104px; }
+    .r-side .btnrow { flex-direction: column; margin-top: 0; }
+
+    /* Browser mode: steps on the left, addresses on the right */
+    .split-br { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .b-side { margin-top: 30px; padding: 6px 22px 22px; border-radius: 32px; background: rgba(255,255,255,.035);
+              box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 0 0 1px rgba(255,255,255,.08); }
+    .b-side .set-title { font-size: 15px; color: var(--text); margin-top: 18px; }
+    ol.steps { font-size: 15px; }
+  }
+  @media (min-width: 900px) and (max-height: 700px) { .split-rx .rxbox { height: 360px; } }
 </style>
 </head>
 <body>
-<div class="card">
-  <h1 style="display:flex;align-items:center;gap:12px"><img src="logo.png" alt="" width="38" height="38">Cast to Fire TV</h1>
-  <div class="tabs" role="tablist">
+<div class="bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="card glass">
+<div class="head">
+  <div class="top">
+    <img src="logo.png" alt="">
+    <h1>Nav Cast</h1>
+    <span class="chip glass" id="pcChip">This PC</span>
+  </div>
+  <div class="tabs glass" role="tablist">
+    <span class="tab-ind" id="tabInd"></span>
     <button class="tab on" id="tabBtnApp" role="tab">TV App</button>
     <button class="tab" id="tabBtnReceive" role="tab">Receive</button>
     <button class="tab" id="tabBtnBrowser" role="tab">Browser mode</button>
   </div>
-<section id="tab-app">
-  <p id="intro">Open the Cast Receiver app on your Fire TV, choose this PC, then enter the 6-digit code shown on the TV.</p>
-  <input id="code" inputmode="numeric" maxlength="6" placeholder="------" autofocus>
-  <label><input type="checkbox" id="audio" checked style="width:auto;margin:0"> Share audio (in a browser, tick “Share system audio” in the picker)</label>
-  <label>Quality
-    <select id="quality" style="flex:1;padding:6px;background:#0e0e10;color:#eee;border:1px solid #333;border-radius:8px">
-      <option value="smooth">Smooth – 720p · 30 fps · 3 Mbps (weak Wi-Fi)</option>
-      <option value="balanced" selected>Balanced – 1080p · 30 fps · 6 Mbps</option>
-      <option value="sharp">Sharp – 1080p · 30 fps · 10 Mbps (text, slides)</option>
-      <option value="motion">Fast motion – 1080p · 60 fps · 12 Mbps (games, sport)</option>
-    </select>
+</div>
+
+<section id="tab-app" class="split split-app">
+ <div class="a-main">
+  <div class="hero">Cast to TV</div>
+  <p id="intro">Open Nav Cast on your Fire TV, choose this PC, then enter the 6-digit code shown on the TV.</p>
+  <div class="codebox glass"><input id="code" inputmode="numeric" maxlength="6" placeholder="------" autocomplete="off" autofocus></div>
+
+  <div class="label">Quality</div>
+  <div class="pills" id="qpills"></div>
+  <div class="note" id="qdesc"></div>
+  <select id="quality" hidden>
+    <option value="smooth" data-short="Smooth" data-desc="720p · 30 fps · 3 Mbps. Best on weak Wi-Fi.">Smooth</option>
+    <option value="balanced" data-short="Balanced" data-desc="1080p · 30 fps · 6 Mbps. Good for most things." selected>Balanced</option>
+    <option value="sharp" data-short="Sharp" data-desc="1080p · 30 fps · 10 Mbps. Crisp text and slides.">Sharp</option>
+    <option value="motion" data-short="Motion" data-desc="1080p · 60 fps · 12 Mbps. Games and sport.">Fast motion</option>
+  </select>
+ </div>
+
+ <div class="a-set">
+  <div class="label set-title">Settings</div>
+  <label class="opt glass">
+    <span class="txt">Share sound<small>In a browser, tick “Share system audio” in the picker</small></span>
+    <input type="checkbox" class="sw" id="audio" checked>
   </label>
-  <label title="A still screen normally drops the stream to ~1 fps, so the picture is slow to wake up when something moves. This keeps the full frame rate going (it costs very little network, a bit of CPU/GPU).">
-    <input type="checkbox" id="smooth" checked style="width:auto;margin:0"> Always smooth (no lag when the screen wakes up; 30 fps modes)
+  <label class="opt glass" title="A still screen normally drops the stream to ~1 fps, so the picture is slow to wake up when something moves. This keeps the full frame rate going (it costs very little network, a bit of CPU/GPU).">
+    <span class="txt">Always smooth<small>No lag when the screen wakes up (30 fps modes)</small></span>
+    <input type="checkbox" class="sw" id="smooth" checked>
   </label>
-  <div class="panel">
+  <label class="opt glass">
+    <span class="txt">Stream info<small>Resolution, fps and bitrate, here and on the TV. Works while casting.</small></span>
+    <input type="checkbox" class="sw" id="showInfo">
+  </label>
+
+  <div class="label">Sound</div>
+  <div class="panel glass">
     <div class="row">
       <span class="who">Fire TV / Bluetooth</span>
       <button class="mute" id="tvMute" title="Mute / unmute Fire TV">🔊</button>
@@ -80,37 +273,58 @@
       <span class="pct" id="tvPct">100%</span>
     </div>
     <div class="row">
-      <span class="who">This laptop</span>
-      <button class="mute" id="pcMute" title="Mute / unmute laptop">🔊</button>
+      <span class="who">This PC</span>
+      <button class="mute" id="pcMute" title="Mute / unmute this PC">🔊</button>
       <input type="range" id="pcVol" min="0" max="100" value="50">
       <span class="pct" id="pcPct">–</span>
     </div>
-    <div id="pcNote" class="note">Laptop controls change Windows' master volume.</div>
+    <div id="pcNote" class="note">PC controls change Windows' master volume.</div>
   </div>
-  <button id="btn">Start casting</button>
+ </div>
+
+ <div class="a-go">
+  <button id="btn" class="primary">Start casting</button>
   <div id="status"></div>
-  <label style="justify-content:center;font-size:12px;color:#6c6c78"><input type="checkbox" id="showInfo" checked style="width:auto;margin:0"> Show stream info</label>
-  <div id="enc" style="margin-top:10px;font-size:12px;color:#6c6c78;text-align:center;line-height:1.5"></div>
-  <div id="diag" style="margin-top:10px;font-size:12px;color:#6c6c78;text-align:center;line-height:1.5"></div>
+  <div id="enc" class="info"></div>
+  <div id="diag" class="info"></div>
+ </div>
 </section>
 
-<section id="tab-receive" hidden>
-  <p>Show a <b>phone's screen</b> on this PC. On the phone open <b>Cast Sender</b>, choose this PC and enter the code below.</p>
+<section id="tab-receive" class="split split-rx" hidden>
+ <div class="r-main">
+  <div class="hero">Receive from phone</div>
+  <p>Show a <b>phone's screen</b> on this PC. On the phone open <b>Nav Cast</b>, choose this PC and enter the code below.</p>
   <div class="rxbox"><iframe id="rxFrame" title="Receiver" allow="fullscreen; autoplay"></iframe></div>
-  <button id="rxFull">Full screen</button>
-  <div class="note" style="margin-top:10px">Double-click the picture for full screen (Esc to leave). The phone and this PC must be on the same Wi-Fi.</div>
+ </div>
+ <div class="r-side">
+  <div class="btnrow">
+    <button id="rxFull">Full screen</button>
+    <button id="rxStop" class="stop" hidden>Stop casting</button>
+  </div>
+  <label class="opt glass">
+    <span class="txt">Stream info<small>Shown on the picture. Works while casting.</small></span>
+    <input type="checkbox" class="sw" id="rxInfo">
+  </label>
+  <div class="note" style="margin-top:12px">Double-click the picture for full screen (Esc to leave). The phone and this PC must be on the same Wi-Fi.</div>
+ </div>
 </section>
 
-<section id="tab-browser" hidden>
+<section id="tab-browser" class="split split-br" hidden>
+ <div class="b-main">
+  <div class="hero">Browser mode</div>
   <p>Cast to another PC, a phone or a tablet that has no app: open a web page on it instead. Both devices must be on the same Wi-Fi.</p>
   <ol class="steps">
-    <li><b>Copy</b> the <b>recommended</b> address (it's detected from your Wi-Fi) and open it in a browser on the other device.</li>
+    <li><b>Copy the recommended address from <span class="narrow-only">below</span><span class="wide-only">the right</span></b> and open it in a browser on the other device.</li>
     <li>The page shows a <b>6-digit code</b>.</li>
     <li>Come back to the <b>TV App</b> tab, enter that code and press <b>Start casting</b>.</li>
   </ol>
+ </div>
+ <div class="b-side">
+  <div class="label set-title">Addresses</div>
   <div id="addrList"></div>
-  <div class="note" id="addrNote">If the page doesn't open, allow this app through the Windows firewall on private networks.</div>
+  <div class="note" id="addrNote">If the page doesn't open, allow Nav Cast through the Windows firewall on private networks.</div>
   <button class="link" id="goApp">← Back to the TV App tab</button>
+ </div>
 </section>
 </div>
 
@@ -126,16 +340,39 @@ function showTab(name) {
     $('tab-' + t).hidden = t !== name;
     $('tabBtn' + t[0].toUpperCase() + t.slice(1)).classList.toggle('on', t === name);
   }
+  moveTabPill();
   if (name === 'app') codeEl.focus();
   // the receiver page is loaded the first time the tab is opened, and keeps running (so a phone can connect any time after)
   if (name === 'receive' && !$('rxFrame').getAttribute('src')) $('rxFrame').src = 'receiver.html?embed=1&name=' + encodeURIComponent(pcName);
 }
+// the teal pill slides under the chosen tab
+function moveTabPill() {
+  const on = document.querySelector('button.tab.on'); if (!on) return;
+  $('tabInd').style.width = on.offsetWidth + 'px';
+  $('tabInd').style.transform = 'translateX(' + on.offsetLeft + 'px)';
+}
+window.addEventListener('resize', moveTabPill);
+document.fonts && document.fonts.ready.then(moveTabPill);
+moveTabPill();
 $('tabBtnApp').onclick = () => showTab('app');
 $('tabBtnReceive').onclick = () => showTab('receive');
 $('tabBtnBrowser').onclick = () => showTab('browser');
 $('rxFull').onclick = () => $('rxFrame').requestFullscreen().catch(() => {});
-// when a phone starts casting, the receiver page tells us so we can show it
-window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.cast === 'receiving') showTab('receive'); });
+// The receiver page tells us when a phone starts / stops casting: jump to the tab and show the Stop button while it runs.
+const toReceiver = (msg) => { try { $('rxFrame').contentWindow.postMessage(msg, location.origin); } catch {} };
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data) return;
+  if (e.data.cast === 'receiving') { showTab('receive'); $('rxStop').hidden = false; toReceiver({ cast: 'info', show: $('rxInfo').checked }); }
+  else if (e.data.cast === 'idle') $('rxStop').hidden = true;
+});
+$('rxStop').onclick = () => { toReceiver({ cast: 'stop' }); $('rxStop').hidden = true; };
+// stream info on the received picture: off by default, can be switched while casting
+try { $('rxInfo').checked = localStorage.getItem('navRxInfo') === '1'; } catch {}
+$('rxInfo').addEventListener('change', () => {
+  toReceiver({ cast: 'info', show: $('rxInfo').checked });
+  try { localStorage.setItem('navRxInfo', $('rxInfo').checked ? '1' : '0'); } catch {}
+});
+$('rxFrame').addEventListener('load', () => toReceiver({ cast: 'info', show: $('rxInfo').checked }));
 $('goApp').onclick = () => showTab('app');
 
 // ---- copy buttons for the receiver addresses ----
@@ -164,14 +401,25 @@ const QUALITY = {
 };
 const Q = () => QUALITY[$('quality').value];
 try { const q = localStorage.getItem('castQuality'); if (QUALITY[q]) $('quality').value = q; } catch {}
-$('quality').addEventListener('change', () => { try { localStorage.setItem('castQuality', $('quality').value); } catch {} });
+// quality pills (the hidden <select> keeps the value)
+function drawQuality() {
+  const box = $('qpills'); box.textContent = '';
+  for (const o of $('quality').options) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = o.dataset.short;
+    if (o.value === $('quality').value) b.classList.add('on-teal');
+    b.onclick = () => { $('quality').value = o.value; try { localStorage.setItem('castQuality', o.value); } catch {} drawQuality(); };
+    box.append(b);
+  }
+  $('qdesc').textContent = $('quality').selectedOptions[0].dataset.desc;
+}
+drawQuality();
 try { if (localStorage.getItem('castSmooth') === '0') $('smooth').checked = false; } catch {}
 $('smooth').addEventListener('change', () => { try { localStorage.setItem('castSmooth', $('smooth').checked ? '1' : '0'); } catch {} });
 
 const applyInfo = () => document.body.classList.toggle("hideinfo", !$("showInfo").checked);
-try { if (localStorage.getItem("castInfo") === "0") $("showInfo").checked = false; } catch {}
+try { $("showInfo").checked = localStorage.getItem("navInfo") === "1"; } catch {}   // off by default
 applyInfo();
-$("showInfo").addEventListener("change", () => { applyInfo(); sendInfo(); try { localStorage.setItem("castInfo", $("showInfo").checked ? "1" : "0"); } catch {} });
+$("showInfo").addEventListener("change", () => { applyInfo(); sendInfo(); try { localStorage.setItem("navInfo", $("showInfo").checked ? "1" : "0"); } catch {} });
 
 // ==KEEPALIVE-START==
 // A screen capture only produces a frame when something on screen changes. On a still screen the stream sinks to
@@ -265,7 +513,7 @@ function drawPc(s) {
   $('pcMute').textContent = pcMuted ? '🔇' : '🔊'; $('pcMute').classList.toggle('off', pcMuted);
   $('pcVol').value = s.volume; $('pcPct').textContent = s.volume + '%';
 }
-const pcFail = () => { $('pcNote').textContent = 'Laptop volume works only on the PC running the server (http://localhost).'; };
+const pcFail = () => { $('pcNote').textContent = 'PC volume works only on the PC running the server (http://localhost).'; };
 $('pcMute').onclick = () => {
   const turningOn = pcMuted;
   pcCall({ muted: !pcMuted }).then(drawPc).catch(pcFail);
@@ -386,8 +634,8 @@ async function beginPeer() {
   ws.send(JSON.stringify({ type: 'offer', offer: pc.localDescription }));
   sendOutput(); sendInfo();
   watchEncoder();
-  casting = true;
-  btn.textContent = 'Stop casting'; btn.className = 'stop';
+  casting = true; document.body.classList.add('casting');   // pauses the background animation
+  btn.textContent = 'Stop casting'; btn.className = 'primary stop';
 }
 
 // Live encoder info: tells you whether the GPU (hardware) or the CPU (software) is encoding.
@@ -410,12 +658,13 @@ function watchEncoder() {
 }
 fetch('/api/info').then((r) => r.json()).then((i) => {
   pcName = i.name;
-  $('intro').innerHTML = `On your Fire TV open <b>Cast Receiver</b>, choose <b>${i.name}</b> in the list, then enter the 6-digit code shown on the TV.`;
+  $('intro').innerHTML = `On your Fire TV open <b>Nav Cast</b>, choose <b>${i.name}</b> in the list, then enter the 6-digit code shown on the TV.`;
+  $('pcChip').textContent = i.name; $('pcChip').title = i.name;
   const list = $('addrList'); list.textContent = '';
   const details = (i.details && i.details.length) ? i.details : i.addresses.map((a) => ({ address: a, kind: '' }));
   const row = (d) => {
     const url = `http://${d.address}:${i.port}/receiver.html`;
-    const el = document.createElement('div'); el.className = 'addr' + (d.recommended ? ' rec' : '');
+    const el = document.createElement('div'); el.className = 'addr glass' + (d.recommended ? ' rec' : '');
     const col = document.createElement('div'); col.className = 'col';
     const code = document.createElement('code'); code.textContent = url; col.append(code);
     const label = d.recommended ? 'Recommended · ' + (d.kind || 'your network') : [d.kind, d.name].filter(Boolean).join(' · ');
@@ -441,14 +690,14 @@ function stop() {
 }
 
 function cleanup() {
-  casting = false;
+  casting = false; document.body.classList.remove('casting');
   clearInterval(statsTimer); $('enc').textContent = '';
   if (keep) { keep.stop(); keep = null; }
   if (stream) stream.getTracks().forEach((t) => t.stop());
   if (pc) pc.close();
   if (ws) { ws.onclose = null; ws.close(); }
   stream = pc = ws = null;
-  btn.textContent = 'Start casting'; btn.className = '';
+  btn.textContent = 'Start casting'; btn.className = 'primary';
 }
 </script>
 </body>

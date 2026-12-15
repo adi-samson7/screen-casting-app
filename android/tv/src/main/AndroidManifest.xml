@@ -12,7 +12,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
-        android:label="Cast Receiver"
+        android:label="Nav Cast"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:banner="@drawable/banner"
@@ -22,7 +22,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Cast Receiver"
+            android:label="Nav Cast"
             android:icon="@mipmap/ic_launcher"
             android:banner="@drawable/banner"
             android:configChanges="orientation|screenSize|keyboardHidden">

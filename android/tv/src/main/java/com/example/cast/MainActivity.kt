@@ -61,7 +61,7 @@ class MainActivity : Activity() {
         top.addView(ImageView(this).apply { setImageResource(R.drawable.logo) },
             LinearLayout.LayoutParams(dp(46), dp(46)).apply { rightMargin = dp(16) })
         top.addView(TextView(this).apply {
-            text = "Cast"; textSize = 28f; setTextColor(Glass.TEXT); typeface = Glass.light; letterSpacing = 0.12f
+            text = "Nav Cast"; textSize = 28f; setTextColor(Glass.TEXT); typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD); letterSpacing = 0.02f
         })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val (ssid, band) = Glass.wifi(this)

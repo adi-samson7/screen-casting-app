@@ -16,7 +16,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <application
-        android:label="Cast Sender"
+        android:label="Nav Cast"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:allowAudioPlaybackCapture="true"

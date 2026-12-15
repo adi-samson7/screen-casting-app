@@ -92,7 +92,7 @@ class OnboardingActivity : Activity() {
             card.addView(IllustrationView(this, welcome = true), FrameLayout.LayoutParams(dp(400), dp(320)))
             left.addView(card, LinearLayout.LayoutParams(-2, -2))
             title = "Welcome"
-            body = "Cast Receiver lets this device receive your PC screen and sound over your home Wi-Fi. " +
+            body = "Nav Cast lets this device receive your PC screen and sound over your home Wi-Fi. " +
                 "Pick your PC, enter the 6-digit code shown here, and start casting."
             button = "Continue"
         } else {

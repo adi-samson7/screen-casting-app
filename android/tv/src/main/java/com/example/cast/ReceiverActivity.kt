@@ -113,7 +113,7 @@ class ReceiverActivity : Activity() {
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .createPeerConnectionFactory()
 
-        showStats = getSharedPreferences(OnboardingActivity.PREFS, MODE_PRIVATE).getBoolean("showStats", true)
+        showStats = getSharedPreferences(OnboardingActivity.PREFS, MODE_PRIVATE).getBoolean("statsOn", false)
         buildUi()
         connect()
         ui.postDelayed(statsTick, 2000)
@@ -141,7 +141,7 @@ class ReceiverActivity : Activity() {
         }
         card.addView(Glass.chip(this, "Connected to $pcLabel").also { headerView = it }, LinearLayout.LayoutParams(-2, -2))
         hintView = TextView(this).apply {
-            text = "On $pcLabel open Cast to Fire TV and enter this code"
+            text = "On $pcLabel open Nav Cast and enter this code"
             textSize = 22f; setTextColor(Glass.SUB); gravity = Gravity.CENTER
             setPadding(0, 28 * d, 0, 8 * d)
         }
@@ -213,7 +213,7 @@ class ReceiverActivity : Activity() {
                 codeView.text = m.getString("code")
                 val pcName = m.optString("pcName", pcLabel)
                 headerView.text = "Connected to $pcName"
-                hintView.text = "On $pcName open Cast to Fire TV and enter this code"
+                hintView.text = "On $pcName open Nav Cast and enter this code"
             }
             "sender-joined" -> setStatus("sender connected")
             "offer" -> handleOffer(m.getJSONObject("offer"))
@@ -330,12 +330,12 @@ class ReceiverActivity : Activity() {
     // ---------------- stats overlay (OK/Select button toggles it) ----------------
 
     // Stream info at the bottom of the screen. Select/OK toggles it; the choice is remembered.
-    private var showStats = true
+    private var showStats = false
     private fun toggleStats() = setStats(!showStats, announce = true)
     /** [announce]: show a short message (when toggled from the remote). The PC tickbox sets it silently. */
     private fun setStats(on: Boolean, announce: Boolean) {
         showStats = on
-        getSharedPreferences(OnboardingActivity.PREFS, MODE_PRIVATE).edit().putBoolean("showStats", on).apply()
+        getSharedPreferences(OnboardingActivity.PREFS, MODE_PRIVATE).edit().putBoolean("statsOn", on).apply()
         if (videoTrack == null) return
         if (announce) {
             statusView.text = if (on) "Stream info on" else "Stream info hidden · press OK to show"

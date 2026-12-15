@@ -46,10 +46,14 @@ async function createWindow() {
 
   win = new BrowserWindow({
     width: 480, height: 820, minWidth: 420, minHeight: 700,
-    title: 'Cast to Fire TV', icon: path.join(__dirname, '..', 'assets', 'icon.ico'), backgroundColor: '#111111', autoHideMenuBar: true,
+    title: 'Nav Cast', icon: path.join(__dirname, '..', 'assets', 'icon.ico'), backgroundColor: '#060A15', autoHideMenuBar: true,
     webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false },
   });
   Menu.setApplicationMenu(null);
+  // F11: full screen on / off (the page switches to its two-column layout when the window is wide)
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
+  });
   win.loadURL(`http://localhost:${serverHandle.port}/`);
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 }
