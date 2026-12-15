@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo-rounded.png" width="110" alt="Nav Cast logo">
+<img src="assets/nav-cast-logo.png" width="110" alt="Nav Cast logo">
 
 # Nav Cast
 
