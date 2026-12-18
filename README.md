@@ -22,11 +22,11 @@
 ## Features
 
 - **PC → TV mirroring** of the whole screen and system sound, H.264 encoded on the PC's GPU and decoded in hardware on the TV.
-- **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. Choose where the sound plays: phone, PC or both.
+- **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. The sound plays on the PC by default; switch to the phone or both at any time.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
 - **Automatic discovery and 6-digit pairing**: the TV and phone list PCs by name; nothing connects without the code.
 - **Quality presets** from 720p30 to 1080p60, plus **Always smooth** to keep the picture responsive on a still screen.
-- **Sound control** for the TV (and its Bluetooth speaker) and the PC, and optional **live stream info** (resolution, fps, bitrate).
+- **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate).
 - **Liquid-glass interface** on all three apps; the PC app switches to a two-column layout when maximized (**F11** for full screen).
 - **Windows installer** with shortcuts and an uninstaller.
 

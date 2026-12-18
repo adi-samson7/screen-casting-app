@@ -84,7 +84,7 @@ class CastService : Service() {
     private lateinit var quality: Quality
     private var projectionData: Intent? = null
     private var audioWanted = false            // sound requested AND allowed
-    private var output = "both"              // where the sound plays: the phone, the PC, or both
+    private var output = "pc"                // where the sound plays: the phone, the PC (default), or both
     private var audioStatus = ""               // shown on the casting screen: "sound on" / "no sound (…)"
     private var playback: PlaybackAudio? = null
     private var adm: JavaAudioDeviceModule? = null
@@ -119,7 +119,7 @@ class CastService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopCasting("Stopped"); return START_NOT_STICKY }
             ACTION_OUTPUT -> {                                       // live switch from the casting screen
-                if (CastState.phase != CastState.Phase.IDLE && !stopped) applyOutput(intent.getStringExtra(EXTRA_OUTPUT) ?: "both")
+                if (CastState.phase != CastState.Phase.IDLE && !stopped) applyOutput(intent.getStringExtra(EXTRA_OUTPUT) ?: "pc")
                 else stopSelf()
                 return START_NOT_STICKY
             }
@@ -132,7 +132,7 @@ class CastService : Service() {
         pcName = intent.getStringExtra(EXTRA_NAME) ?: addr
         code = intent.getStringExtra(EXTRA_CODE) ?: ""
         quality = Quality.of(intent.getStringExtra(EXTRA_QUALITY))
-        output = intent.getStringExtra(EXTRA_OUTPUT).let { if (it == "pc" || it == "phone") it else "both" }
+        output = intent.getStringExtra(EXTRA_OUTPUT).let { if (it == "phone" || it == "both") it else "pc" }
         val askedForSound = intent.getBooleanExtra(EXTRA_AUDIO, false)
         audioWanted = askedForSound && Build.VERSION.SDK_INT >= 29 &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -162,7 +162,7 @@ class CastService : Service() {
      * Only does anything when the phone's sound is actually being sent.
      */
     private fun applyOutput(mode: String) {
-        val m = if (mode == "pc" || mode == "phone") mode else "both"
+        val m = if (mode == "phone" || mode == "both") mode else "pc"
         output = m
         CastState.update { this.output = m }
         if (!audioWanted) return

@@ -56,7 +56,7 @@ class MainActivity : Activity() {
     private var infoBtn: TextView? = null
     private var castOutput: OutputRow? = null
     private var pairOutputView: View? = null
-    private var outputMode = "both"          // where the sound plays: "phone", "pc" or "both"
+    private var outputMode = "pc"            // where the sound plays: "phone", "pc" (default) or "both"
     private var shown: List<String> = emptyList()
 
     // the PC being paired with
@@ -78,7 +78,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = BG
         quality = Quality.of(prefs.getString("quality", null))
         shareSound = prefs.getBoolean("sound", true)
-        outputMode = prefs.getString("output", "both") ?: "both"
+        outputMode = prefs.getString("soundOutput", "pc") ?: "pc"   // new key: earlier versions defaulted to "both"
 
         val root = FrameLayout(this)
         root.addView(BackdropView(this), FrameLayout.LayoutParams(-1, -1))
@@ -296,7 +296,7 @@ class MainActivity : Activity() {
             textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0)
         })
         if (canSound) {
-            val out = soundOutputRow(outputMode) { m -> outputMode = m; prefs.edit().putString("output", m).apply() }
+            val out = soundOutputRow(outputMode) { m -> outputMode = m; prefs.edit().putString("soundOutput", m).apply() }
             out.view.visibility = if (shareSound) View.VISIBLE else View.GONE
             pairOutputView = out.view
             col.addView(out.view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
@@ -391,7 +391,7 @@ class MainActivity : Activity() {
         card.addView(infoBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         // where the sound plays (only while sound is really being sent); changes take effect at once
         castOutput = soundOutputRow(CastState.output) { m ->
-            outputMode = m; prefs.edit().putString("output", m).apply()
+            outputMode = m; prefs.edit().putString("soundOutput", m).apply()
             startService(Intent(this, CastService::class.java).setAction(CastService.ACTION_OUTPUT).putExtra(CastService.EXTRA_OUTPUT, m))
         }.also {
             it.view.visibility = View.GONE

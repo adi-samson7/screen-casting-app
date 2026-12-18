@@ -477,8 +477,11 @@ function startKeepAlive(track, fps) {
 }
 // ==KEEPALIVE-END==
 let tvName = 'Fire TV';
-// ---- Sound panel: both outputs are on by default ----
-let tvMuted = false, pcMuted = false;
+// ---- Sound panel ----
+// The TV and the PC are switched independently, so both can play at once.
+// When a cast starts, the sound goes to the TV only: the PC is muted automatically (pcAutoMuted). If you don't touch the
+// PC control during the cast, the PC gets its sound back when the cast ends.
+let tvMuted = false, pcMuted = false, pcAutoMuted = false;
 
 // The "Show stream info" tickbox also shows/hides the info line drawn on the TV.
 function sendInfo() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stats-visible', show: $('showInfo').checked })); }
@@ -490,17 +493,20 @@ function drawTv() {
   $('tvMute').textContent = tvMuted ? '🔇' : '🔊'; $('tvMute').classList.toggle('off', tvMuted);
   $('tvPct').textContent = $('tvVol').value + '%';
 }
-// Only one output at a time once you pick one: turning sound on for one mutes the other.
-const muteTv = () => { tvMuted = true; drawTv(); sendOutput(); };
-const mutePc = () => pcCall({ muted: true }).then(drawPc).catch(pcFail);
-
-$('tvMute').onclick = () => { tvMuted = !tvMuted; drawTv(); sendOutput(); if (!tvMuted) mutePc(); };
+$('tvMute').onclick = () => { tvMuted = !tvMuted; drawTv(); sendOutput(); };
 $('tvVol').oninput = () => {
-  const turnedOn = tvMuted && +$('tvVol').value > 0;
-  if (turnedOn) tvMuted = false;
+  if (tvMuted && +$('tvVol').value > 0) tvMuted = false;      // moving the slider turns the TV sound on
   drawTv(); sendOutput();
-  if (turnedOn) mutePc();
 };
+
+// Cast started: TV on, PC off (until you switch). Cast ended: undo the automatic PC mute.
+function soundForCastStart() {
+  tvMuted = false; drawTv(); sendOutput();
+  if (!pcMuted) { pcAutoMuted = true; pcCall({ muted: true }).then(drawPc).catch(pcFail); }
+}
+function soundForCastEnd() {
+  if (pcAutoMuted) { pcAutoMuted = false; pcCall({ muted: false }).then(drawPc).catch(pcFail); }
+}
 
 // Laptop = Windows master volume, changed through the local server.
 async function pcCall(body) {
@@ -515,19 +521,21 @@ function drawPc(s) {
 }
 const pcFail = () => { $('pcNote').textContent = 'PC volume works only on the PC running the server (http://localhost).'; };
 $('pcMute').onclick = () => {
-  const turningOn = pcMuted;
+  pcAutoMuted = false;                          // your choice now: leave it as it is when the cast ends
   pcCall({ muted: !pcMuted }).then(drawPc).catch(pcFail);
-  if (turningOn) muteTv();
 };
 let pcTimer;
 $('pcVol').oninput = () => {
   $('pcPct').textContent = $('pcVol').value + '%';
-  if (pcMuted) muteTv();                       // laptop sound is being turned on
+  pcAutoMuted = false;
   clearTimeout(pcTimer);
   pcTimer = setTimeout(() => pcCall({ volume: +$('pcVol').value, muted: false }).then(drawPc).catch(pcFail), 250);
 };
 pcCall().then(drawPc).catch(pcFail);
 drawTv();
+window.addEventListener('beforeunload', () => {
+  if (pcAutoMuted) navigator.sendBeacon('/api/pc-audio', new Blob([JSON.stringify({ muted: false })], { type: 'application/json' }));
+});
 
 btn.onclick = () => casting ? stop() : start();
 codeEl.addEventListener('keydown', (e) => e.key === 'Enter' && start());
@@ -632,7 +640,7 @@ async function beginPeer() {
   offer.sdp = stereoOpus(offer.sdp);
   await pc.setLocalDescription(offer);
   ws.send(JSON.stringify({ type: 'offer', offer: pc.localDescription }));
-  sendOutput(); sendInfo();
+  soundForCastStart(); sendInfo();
   watchEncoder();
   casting = true; document.body.classList.add('casting');   // pauses the background animation
   btn.textContent = 'Stop casting'; btn.className = 'primary stop';
@@ -691,6 +699,7 @@ function stop() {
 
 function cleanup() {
   casting = false; document.body.classList.remove('casting');
+  soundForCastEnd();
   clearInterval(statsTimer); $('enc').textContent = '';
   if (keep) { keep.stop(); keep = null; }
   if (stream) stream.getTracks().forEach((t) => t.stop());
