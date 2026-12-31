@@ -63,7 +63,8 @@ class CastService : Service() {
         const val ACTION_START = "com.example.castsender.START"
         const val ACTION_STOP = "com.example.castsender.STOP"
         const val EXTRA_ADDR = "addr"          // "192.168.1.9:3000"
-        const val EXTRA_NAME = "name"          // the PC's name
+        const val EXTRA_NAME = "name"          // the PC's / TV's name
+        const val EXTRA_KIND = "kind"          // "pc" or "tv"
         const val EXTRA_CODE = "code"          // 6-digit code shown on the PC
         const val EXTRA_QUALITY = "quality"
         const val ACTION_OUTPUT = "com.example.castsender.OUTPUT"   // change where the sound plays while casting
@@ -84,6 +85,7 @@ class CastService : Service() {
     private lateinit var quality: Quality
     private var projectionData: Intent? = null
     private var audioWanted = false            // sound requested AND allowed
+    private var word = "PC"                  // "PC" or "TV", for messages
     private var output = "pc"                // where the sound plays: the phone, the PC (default), or both
     private var audioStatus = ""               // shown on the casting screen: "sound on" / "no sound (…)"
     private var playback: PlaybackAudio? = null
@@ -130,6 +132,8 @@ class CastService : Service() {
         stopped = false
         addr = intent.getStringExtra(EXTRA_ADDR) ?: run { stopSelf(); return START_NOT_STICKY }
         pcName = intent.getStringExtra(EXTRA_NAME) ?: addr
+        word = if (intent.getStringExtra(EXTRA_KIND) == "tv") "TV" else "PC"
+        CastState.update { kind = if (word == "TV") "tv" else "pc" }
         code = intent.getStringExtra(EXTRA_CODE) ?: ""
         quality = Quality.of(intent.getStringExtra(EXTRA_QUALITY))
         output = intent.getStringExtra(EXTRA_OUTPUT).let { if (it == "phone" || it == "both") it else "pc" }
@@ -253,11 +257,11 @@ class CastService : Service() {
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "ws closed: $code $reason")
-                ui.post { stopCasting("Disconnected from the PC") }
+                ui.post { stopCasting("Disconnected from the $word") }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "ws failure: $t (http ${response?.code})")
-                ui.post { stopCasting("Could not reach the PC (same Wi-Fi?)") }
+                ui.post { stopCasting("Could not reach the $word (same Wi-Fi?)") }
             }
         })
         ws = socket
@@ -266,10 +270,10 @@ class CastService : Service() {
     private fun handle(m: JSONObject) {
         when (m.optString("type")) {
             "joined" -> startMedia()                                   // the PC accepted our code: now capture and send
-            "error" -> stopCasting(m.optString("message", "The PC refused the code"))
+            "error" -> stopCasting(m.optString("message", "The $word refused the code"))
             "answer" -> onAnswer(m.getJSONObject("answer").getString("sdp"))
             "candidate" -> addRemoteCandidate(m.getJSONObject("candidate"))
-            "bye" -> stopCasting("The PC ended the cast")
+            "bye" -> stopCasting("The $word ended the cast")
             // audio-output / audio-state / stats-visible are for TV receivers: ignored here
         }
     }
@@ -447,7 +451,7 @@ class CastService : Service() {
                     pendingIce.clear()
                 }
             }
-            override fun onSetFailure(e: String?) { ui.post { stopCasting("The PC's answer was not accepted") } }
+            override fun onSetFailure(e: String?) { ui.post { stopCasting("The $word's answer was not accepted") } }
         }, SessionDescription(SessionDescription.Type.ANSWER, boostBitrate(sdp)))
     }
 
@@ -470,7 +474,7 @@ class CastService : Service() {
             ui.post {
                 when (s) {
                     PeerConnection.PeerConnectionState.CONNECTED -> { CastState.update { phase = CastState.Phase.CASTING }; sendOutputToPc() }
-                    PeerConnection.PeerConnectionState.FAILED -> stopCasting("The connection to the PC failed")
+                    PeerConnection.PeerConnectionState.FAILED -> stopCasting("The connection to the $word failed")
                     else -> {}
                 }
             }

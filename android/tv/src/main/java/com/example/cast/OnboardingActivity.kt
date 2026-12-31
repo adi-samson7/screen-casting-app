@@ -28,7 +28,7 @@ import com.example.cast.core.Glass
  * First-launch onboarding: "Welcome" then "Connect a device". Shown once; MainActivity checks [DONE_KEY].
  * Back on the first step quits the app (onboarding is not marked done, so it shows again next time).
  */
-class OnboardingActivity : Activity() {
+class OnboardingActivity : TvActivity() {
     companion object {
         const val PREFS = "cast_prefs"
         const val DONE_KEY = "onboarded"

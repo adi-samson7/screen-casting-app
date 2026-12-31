@@ -145,6 +145,30 @@ class MonitorIconView(context: Context, private val color: Int = Color.WHITE) : 
     }
 }
 
+/** TV outline (wide screen on a short stand) used for TVs in the phone's device list. */
+class TvIconView(context: Context, private val color: Int = Color.WHITE) : View(context) {
+    private val s = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        s.color = color; s.strokeWidth = w * 0.05f
+        c.drawRoundRect(RectF(w * .04f, h * .18f, w * .96f, h * .74f), w * .05f, w * .05f, s)
+        c.drawLine(w * .30f, h * .86f, w * .70f, h * .86f, s)
+        c.drawLine(w * .40f, h * .74f, w * .36f, h * .86f, s)
+        c.drawLine(w * .60f, h * .74f, w * .64f, h * .86f, s)
+    }
+}
+
+/** Phone outline used for the "Cast from your phone" card on the TV. */
+class PhoneIconView(context: Context, private val color: Int = Color.WHITE) : View(context) {
+    private val s = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        s.color = color; s.strokeWidth = w * 0.05f
+        c.drawRoundRect(RectF(w * .28f, h * .06f, w * .72f, h * .94f), w * .09f, w * .09f, s)
+        c.drawLine(w * .44f, h * .82f, w * .56f, h * .82f, s)
+    }
+}
+
 /** "Searching" animation: rings that expand and fade around a monitor icon. */
 class RadarView(context: Context) : View(context) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }

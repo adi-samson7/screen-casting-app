@@ -23,8 +23,9 @@
 
 - **PC → TV mirroring** of the whole screen and system sound, H.264 encoded on the PC's GPU and decoded in hardware on the TV.
 - **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. The sound plays on the PC by default; switch to the phone or both at any time.
+- **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The sound plays on the TV by default.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
-- **Automatic discovery and 6-digit pairing**: the TV and phone list PCs by name; nothing connects without the code.
+- **Automatic discovery and 6-digit pairing**: the TV lists PCs and the phone lists PCs and TVs by name; nothing connects without the code.
 - **Quality presets** from 720p30 to 1080p60, plus **Always smooth** to keep the picture responsive on a still screen.
 - **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate).
 - **Liquid-glass interface** on all three apps; the PC app switches to a two-column layout when maximized (**F11** for full screen).
@@ -36,9 +37,10 @@
 flowchart LR
   A["PC app<br/>screen + sound capture,<br/>H.264 / Opus encoding"] -- "WebRTC over Wi-Fi" --> B["TV app<br/>hardware decoding"]
   C["Phone app<br/>screen + sound capture"] -- "WebRTC over Wi-Fi" --> A
+  C -- "WebRTC over Wi-Fi" --> B
 ```
 
-A small server inside the PC app only **pairs** devices (6-digit code) and announces the PC on the network.
+A small server inside the PC app (or, for phone → TV, inside the TV app) only **pairs** devices with the 6-digit code and announces them on the network.
 Video and sound travel **directly** between devices over your Wi-Fi, never through a server or the internet.
 
 ## Requirements
@@ -106,6 +108,11 @@ Copy the APK to the phone, open it and allow **Install unknown apps**.
 2. On the phone, open Nav Cast, pick the PC, enter the code and press **Start casting**.
 3. Stop from the phone, its notification, or **Stop casting** in the Receive tab.
 
+**Phone → TV** (no PC needed)
+1. On the TV, open Nav Cast and choose **Phone**. The TV shows a 6-digit code.
+2. On the phone, open Nav Cast, pick the TV, enter the code and press **Start casting**.
+3. Stop from the phone, its notification, or with **Back** on the TV remote.
+
 **Browser mode:** in the **Browser mode** tab, copy the recommended address, open it in a browser on the other device, then enter the code it shows in the **TV App** tab.
 
 ## Project structure
@@ -125,16 +132,16 @@ android/phone/       Phone sender app
 
 | Problem | Fix |
 |---|---|
-| TV or phone can't find the PC | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks; or use **Connect by address** on the TV. |
+| TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks; or use **Connect by address** on the TV. |
 | `adb` can't connect | Check ADB debugging is on and the TV's IP is current; accept the prompt on the TV. |
 | Choppy picture | Choose **Smooth** quality and use 5 GHz Wi-Fi if possible. |
 | No sound from some phone apps | Streaming apps and some games block sound capture on Android. |
+| Old logo on the Fire TV home screen | Install TV app v0.15 or newer (it uses new image names, so the home screen loads the new logo). If a tile still shows the old one, restart the Fire TV once: **Settings → My Fire TV → Restart**. |
 
 ## Limitations
 
 - Built for a **trusted home network**: the pairing code is not strong authentication and signaling is not encrypted.
 - One sender to one receiver at a time; primary PC screen only; phone sound is mono.
-- Phone → TV casting is not supported yet.
 - DRM-protected video (Netflix and similar) appears black.
 - The installer and APKs are not code-signed.
 

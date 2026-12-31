@@ -46,8 +46,13 @@ import java.util.concurrent.TimeUnit
 /**
  * Native receiver: same signaling protocol as receiver.html, but video goes through the
  * MediaCodec hardware decoder straight onto a SurfaceView (no browser in the way).
+ *
+ * Two modes:
+ * - PC (default): connects to the PC's server at [MainActivity.EXTRA_ADDR] and gets a code from it.
+ * - Phone ([MainActivity.EXTRA_MODE] = "phone"): no PC involved. [PhoneHost] runs the pairing server on this TV and
+ *   announces it, and the phone app connects straight to it.
  */
-class ReceiverActivity : Activity() {
+class ReceiverActivity : TvActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
 
@@ -55,6 +60,7 @@ class ReceiverActivity : Activity() {
     private lateinit var egl: EglBase
     private lateinit var factory: PeerConnectionFactory
     private lateinit var renderer: SurfaceViewRenderer
+    private lateinit var backdrop: View
     private lateinit var idle: LinearLayout
     private lateinit var codeView: TextView
     private lateinit var statusView: TextView
@@ -68,6 +74,8 @@ class ReceiverActivity : Activity() {
             ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL ?: "Fire TV"
 
     private var ws: WebSocket? = null
+    private var host: PhoneHost? = null                 // phone mode only
+    private var phoneMode = false
     private var pc: PeerConnection? = null
     private var videoTrack: VideoTrack? = null
     private var audioTrack: AudioTrack? = null
@@ -82,7 +90,8 @@ class ReceiverActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        addr = intent.getStringExtra(MainActivity.EXTRA_ADDR) ?: run { finish(); return }
+        phoneMode = intent.getStringExtra(MainActivity.EXTRA_MODE) == MainActivity.MODE_PHONE
+        addr = intent.getStringExtra(MainActivity.EXTRA_ADDR) ?: if (phoneMode) "" else run { finish(); return }
         pcLabel = intent.getStringExtra(MainActivity.EXTRA_NAME) ?: addr
 
         PeerConnectionFactory.initialize(
@@ -121,7 +130,8 @@ class ReceiverActivity : Activity() {
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(BackdropView(this), FrameLayout.LayoutParams(-1, -1))   // shown while waiting; the video covers it
+        backdrop = BackdropView(this)
+        root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))   // shown while waiting; hidden during video (plain black bars)
 
         renderer = SurfaceViewRenderer(this).apply {
             init(egl.eglBaseContext, null)
@@ -129,7 +139,10 @@ class ReceiverActivity : Activity() {
             setEnableHardwareScaler(true)
             visibility = View.INVISIBLE
         }
-        root.addView(renderer, FrameLayout.LayoutParams(-1, -1))
+        // Sized to the picture's own shape and centred, so it always fits inside the screen (black bars where the shapes
+        // differ). A full-screen view would crop instead: SurfaceViewRenderer fills its view, cutting off the top and bottom
+        // of a portrait phone or the sides of a wide one. It re-measures itself when the picture changes shape (rotation).
+        root.addView(renderer, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         // Waiting screen: a centred glass card with the pairing code.
         idle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
@@ -139,9 +152,10 @@ class ReceiverActivity : Activity() {
             background = Glass.panel(this@ReceiverActivity, 48)
             setPadding(72 * d, 48 * d, 72 * d, 48 * d)
         }
-        card.addView(Glass.chip(this, "Connected to $pcLabel").also { headerView = it }, LinearLayout.LayoutParams(-2, -2))
+        card.addView(Glass.chip(this, if (phoneMode) "Cast from your phone" else "Connected to $pcLabel").also { headerView = it }, LinearLayout.LayoutParams(-2, -2))
         hintView = TextView(this).apply {
-            text = "On $pcLabel open Nav Cast and enter this code"
+            text = if (phoneMode) "On your phone open Nav Cast, choose ${tvName()} and enter this code"
+                   else "On $pcLabel open Nav Cast and enter this code"
             textSize = 22f; setTextColor(Glass.SUB); gravity = Gravity.CENTER
             setPadding(0, 28 * d, 0, 8 * d)
         }
@@ -152,7 +166,9 @@ class ReceiverActivity : Activity() {
         }
         card.addView(codeView, LinearLayout.LayoutParams(-2, -2))
         card.addView(TextView(this).apply {
-            text = addr; textSize = 18f; setTextColor(Glass.FAINT); gravity = Gravity.CENTER
+            text = if (!phoneMode) addr else Glass.wifi(this@ReceiverActivity).first.let { net ->
+                "The phone and this TV must be on the same Wi-Fi" + if (net == "Wi-Fi" || net.isBlank()) "" else " ($net)" }
+            textSize = 18f; setTextColor(Glass.FAINT); gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-2, -2))
         idle.addView(card, LinearLayout.LayoutParams(-2, -2))
         root.addView(idle, FrameLayout.LayoutParams(-1, -1))
@@ -170,10 +186,11 @@ class ReceiverActivity : Activity() {
 
     // ---------------- signaling ----------------
 
-    private fun send(o: JSONObject) { ws?.send(o.toString()) }
+    private fun send(o: JSONObject) { host?.send(o) ?: ws?.send(o.toString()) }
 
     private fun connect() {
         if (closed) return
+        if (phoneMode) { startPhoneHost(); return }
         val socket = http.newWebSocket(Request.Builder().url("ws://$addr").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 ui.post {
@@ -190,6 +207,16 @@ class ReceiverActivity : Activity() {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { dropped(webSocket) }
         })
         ws = socket
+    }
+
+    /** Phone mode: this TV is the server. */
+    private fun startPhoneHost() {
+        host = PhoneHost(tvName(),
+            onCode = { codeView.text = it; setStatus("ready") },
+            onMessage = { handle(it) },
+            onPhoneGone = { resetPeer() },
+            onFailed = { setStatus(it) },
+        ).also { it.start() }
     }
 
     private fun dropped(webSocket: WebSocket) {
@@ -290,6 +317,7 @@ class ReceiverActivity : Activity() {
                         track.addSink(renderer)
                         renderer.visibility = View.VISIBLE
                         idle.visibility = View.GONE
+                        backdrop.visibility = View.GONE
                         setStatus("")
                     }
                     is AudioTrack -> { audioTrack = track; applyAudio() }
@@ -382,7 +410,8 @@ class ReceiverActivity : Activity() {
             renderer.clearImage()
             renderer.visibility = View.INVISIBLE
             idle.visibility = View.VISIBLE
-            if (ws != null) setStatus("ready")
+            backdrop.visibility = View.VISIBLE
+            if (ws != null || host != null) setStatus("ready")
         }
     }
 
@@ -404,6 +433,7 @@ class ReceiverActivity : Activity() {
         closed = true
         ui.removeCallbacksAndMessages(null)
         ws?.close(1000, null); ws = null
+        host?.stop(); host = null              // tells the phone the cast is over
         resetPeer()
         renderer.release()
         factory.dispose()

@@ -26,11 +26,12 @@ import com.example.cast.core.Glass
 import com.example.cast.core.MonitorIconView
 import com.example.cast.core.PcDiscovery
 import com.example.cast.core.RadarView
+import com.example.cast.core.TvIconView
 
 /**
- * Nav Cast (phone): casts this phone's screen to a PC.
- *   1. Home: lists the PCs on the Wi-Fi (found by UDP broadcast), or type an address.
- *   2. Pair: enter the 6-digit code shown in the PC app's "Receive" tab, pick a quality.
+ * Nav Cast (phone): casts this phone's screen to a PC or a TV.
+ *   1. Home: lists the PCs and TVs on the Wi-Fi (found by UDP broadcast), or type an address.
+ *   2. Pair: enter the 6-digit code shown in the PC app's "Receive" tab or on the TV's "Phone" screen, pick a quality.
  *   3. Casting: live status and a Stop button (the notification has one too).
  * The actual capture + streaming happens in [CastService].
  */
@@ -59,9 +60,11 @@ class MainActivity : Activity() {
     private var outputMode = "pc"            // where the sound plays: "phone", "pc" (default) or "both"
     private var shown: List<String> = emptyList()
 
-    // the PC being paired with
+    // the PC or TV being paired with
     private var targetAddr = ""
     private var targetName = ""
+    private var targetKind = PcDiscovery.KIND_PC
+    private fun word(kind: String) = if (kind == PcDiscovery.KIND_TV) "TV" else "PC"
     private var quality = Quality.ALL[1]
     private var codeInput: EditText? = null
     private var pairError: TextView? = null
@@ -87,7 +90,8 @@ class MainActivity : Activity() {
         setContentView(root)
 
         discovery = PcDiscovery(this, onChanged = { if (screen == Screen.HOME) refreshHomeList() },
-            onError = { homeStatus?.text = "Can't search the network – type the PC address below." })
+            onError = { homeStatus?.text = "Can't search the network – type the address below." },
+            kinds = setOf(PcDiscovery.KIND_PC, PcDiscovery.KIND_TV))
         showHome()
     }
 
@@ -120,10 +124,10 @@ class MainActivity : Activity() {
         else if (screen == Screen.CASTING) refreshCasting()
     }
 
-    /** "Sound plays on: Phone | PC | Both". [select] changes the highlighted choice without calling [onPick]. */
+    /** "Sound plays on: Phone | PC (or TV) | Both". [select] changes the highlighted choice without calling [onPick]. */
     private class OutputRow(val view: LinearLayout, val select: (String) -> Unit)
 
-    private fun soundOutputRow(initial: String, onPick: (String) -> Unit): OutputRow {
+    private fun soundOutputRow(initial: String, receiver: String, onPick: (String) -> Unit): OutputRow {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(TextView(this).apply { text = "Sound plays on"; textSize = 14f; setTextColor(Glass.SUB); setPadding(0, 0, 0, dp(8)) })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -131,7 +135,7 @@ class MainActivity : Activity() {
         var current = initial
         fun draw() {
             row.removeAllViews()
-            for ((key, label) in listOf("phone" to "Phone", "pc" to "PC", "both" to "Both"))
+            for ((key, label) in listOf("phone" to "Phone", "pc" to receiver, "both" to "Both"))   // key "pc" = the receiver
                 row.addView(Glass.pill(this, label, key == current).apply {
                     textSize = 14f; setPadding(dp(8), dp(10), dp(8), dp(10))
                     setOnClickListener { if (current != key) { current = key; draw(); onPick(key) } }
@@ -157,7 +161,7 @@ class MainActivity : Activity() {
         top.addView(Glass.chip(this, listOf(band, ssid).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Wi-Fi" }))
         col.addView(top)
 
-        col.addView(TextView(this).apply { text = "Cast to PC"; textSize = 36f; setTextColor(Glass.TEXT); typeface = Glass.light; setPadding(0, dp(28), 0, 0) })
+        col.addView(TextView(this).apply { text = "Cast your screen"; textSize = 36f; setTextColor(Glass.TEXT); typeface = Glass.light; setPadding(0, dp(28), 0, 0) })
         homeStatus = TextView(this).apply { textSize = 16f; setTextColor(Glass.SUB); setPadding(0, dp(6), 0, dp(16)) }
         col.addView(homeStatus)
         if (CastState.message.isNotEmpty()) {
@@ -187,7 +191,7 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(10), dp(22), dp(10)); textSize = 15f
             setOnClickListener {
                 val a = addrInput.text.toString().trim()
-                if (a.isEmpty()) homeStatus?.text = "Type the PC's address first." else showPair(a, a)
+                if (a.isEmpty()) homeStatus?.text = "Type the address first." else showPair(a, a, PcDiscovery.KIND_PC)
             }
         })
         col.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -204,14 +208,14 @@ class MainActivity : Activity() {
         shown = keys
         list.removeAllViews()
         if (pcs.isEmpty()) {
-            homeStatus?.text = "Looking for PCs on your Wi-Fi…"
+            homeStatus?.text = "Looking for PCs and TVs on your Wi-Fi…"
             list.addView(RadarView(this), LinearLayout.LayoutParams(dp(220), dp(180)).apply { topMargin = dp(24) })
             list.addView(TextView(this).apply {
-                text = "On the PC, open the Cast app.\nBoth devices must be on the same Wi-Fi."
+                text = "On a PC, open Nav Cast. On a TV, open Nav Cast and choose Phone.\nBoth devices must be on the same Wi-Fi."
                 textSize = 14f; setTextColor(Glass.FAINT); gravity = Gravity.CENTER
             })
         } else {
-            homeStatus?.text = "Choose the PC to show your screen on"
+            homeStatus?.text = "Choose where to show your screen"
             for (pc in pcs.values) list.addView(pcCard(pc), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
     }
@@ -221,20 +225,21 @@ class MainActivity : Activity() {
         setPadding(dp(20), dp(18), dp(20), dp(18))
         isClickable = true; isFocusable = true
         background = Glass.focusable(this@MainActivity, 28)
-        addView(MonitorIconView(this@MainActivity, Glass.ACCENT), LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(16) })
+        addView(if (pc.kind == PcDiscovery.KIND_TV) TvIconView(this@MainActivity, Glass.ACCENT) else MonitorIconView(this@MainActivity, Glass.ACCENT),
+            LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(16) })
         val texts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this@MainActivity).apply { text = pc.name; textSize = 20f; setTextColor(Glass.TEXT); typeface = Glass.medium; setSingleLine(true) })
-        texts.addView(TextView(this@MainActivity).apply { text = pc.addr; textSize = 13f; setTextColor(Glass.SUB) })
+        texts.addView(TextView(this@MainActivity).apply { text = "${word(pc.kind)} · ${pc.addr}"; textSize = 13f; setTextColor(Glass.SUB) })
         addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         addView(TextView(this@MainActivity).apply { text = "›"; textSize = 28f; setTextColor(Glass.SUB) })
-        setOnClickListener { showPair(pc.addr, pc.name) }
+        setOnClickListener { showPair(pc.addr, pc.name, pc.kind) }
     }
 
     // ---------------- PAIR ----------------
 
-    private fun showPair(addr: String, name: String) {
+    private fun showPair(addr: String, name: String, kind: String) {
         screen = Screen.PAIR
-        targetAddr = addr; targetName = name
+        targetAddr = addr; targetName = name; targetKind = kind
         content.removeAllViews()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(28), dp(24), dp(24)) }
 
@@ -242,7 +247,8 @@ class MainActivity : Activity() {
         col.addView(TextView(this).apply { text = "Casting to"; textSize = 15f; setTextColor(Glass.SUB); setPadding(0, dp(28), 0, 0) })
         col.addView(TextView(this).apply { text = name; textSize = 30f; setTextColor(Glass.TEXT); typeface = Glass.light; setSingleLine(true) })
         col.addView(TextView(this).apply {
-            text = "On that PC open Nav Cast, go to the Receive tab and enter the 6-digit code shown there."
+            text = if (kind == PcDiscovery.KIND_TV) "On that TV open Nav Cast, choose Phone, and enter the 6-digit code shown there."
+                   else "On that PC open Nav Cast, go to the Receive tab and enter the 6-digit code shown there."
             textSize = 15f; setTextColor(Glass.SUB); setLineSpacing(0f, 1.15f); setPadding(0, dp(14), 0, dp(22))
         })
 
@@ -296,12 +302,12 @@ class MainActivity : Activity() {
             textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0)
         })
         if (canSound) {
-            val out = soundOutputRow(outputMode) { m -> outputMode = m; prefs.edit().putString("soundOutput", m).apply() }
+            val out = soundOutputRow(outputMode, word(kind)) { m -> outputMode = m; prefs.edit().putString("soundOutput", m).apply() }
             out.view.visibility = if (shareSound) View.VISIBLE else View.GONE
             pairOutputView = out.view
             col.addView(out.view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
             col.addView(TextView(this).apply {
-                text = "Choosing PC silences the phone while casting; its volume is restored afterwards. You can change this at any time while casting."
+                text = "Choosing ${word(kind)} silences the phone while casting; its volume is restored afterwards. You can change this at any time while casting."
                 textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0)
             })
         }
@@ -319,7 +325,7 @@ class MainActivity : Activity() {
 
     private fun startPressed() {
         val code = codeInput?.text?.toString()?.trim().orEmpty()
-        if (code.length != 6) { pairError?.text = "Enter the 6-digit code shown on the PC."; return }
+        if (code.length != 6) { pairError?.text = "Enter the 6-digit code shown on the ${word(targetKind)}."; return }
         pairError?.text = ""
         prefs.edit().putString("addr", targetAddr).apply()
         askedNotify = false; askedMic = false
@@ -360,6 +366,7 @@ class MainActivity : Activity() {
         val code = codeInput?.text?.toString()?.trim().orEmpty()
         val i = Intent(this, CastService::class.java).setAction(CastService.ACTION_START)
             .putExtra(CastService.EXTRA_ADDR, targetAddr).putExtra(CastService.EXTRA_NAME, targetName)
+            .putExtra(CastService.EXTRA_KIND, targetKind)
             .putExtra(CastService.EXTRA_CODE, code).putExtra(CastService.EXTRA_QUALITY, quality.key)
             .putExtra(CastService.EXTRA_AUDIO, shareSound)
             .putExtra(CastService.EXTRA_OUTPUT, outputMode)
@@ -378,7 +385,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             background = Glass.panel(this@MainActivity, 40); setPadding(dp(28), dp(36), dp(28), dp(32))
         }
-        card.addView(MonitorIconView(this, Glass.ACCENT), LinearLayout.LayoutParams(dp(72), dp(72)))
+        card.addView(if (CastState.kind == PcDiscovery.KIND_TV) TvIconView(this, Glass.ACCENT) else MonitorIconView(this, Glass.ACCENT), LinearLayout.LayoutParams(dp(72), dp(72)))
         castTitle = TextView(this).apply { textSize = 24f; setTextColor(Glass.TEXT); typeface = Glass.light; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(6)) }
         card.addView(castTitle)
         castLive = TextView(this).apply { textSize = 13f; setTextColor(Glass.SUB); gravity = Gravity.CENTER }
@@ -390,7 +397,7 @@ class MainActivity : Activity() {
         }
         card.addView(infoBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         // where the sound plays (only while sound is really being sent); changes take effect at once
-        castOutput = soundOutputRow(CastState.output) { m ->
+        castOutput = soundOutputRow(CastState.output, word(CastState.kind)) { m ->
             outputMode = m; prefs.edit().putString("soundOutput", m).apply()
             startService(Intent(this, CastService::class.java).setAction(CastService.ACTION_OUTPUT).putExtra(CastService.EXTRA_OUTPUT, m))
         }.also {
@@ -420,7 +427,7 @@ class MainActivity : Activity() {
         val live = CastState.phase == CastState.Phase.CASTING
         castTitle?.text = if (live) "Casting to ${CastState.target}" else "Connecting to ${CastState.target.ifEmpty { targetName }}…"
         val info = prefs.getBoolean("streamInfo", false)
-        castLive?.text = if (!live) "Waiting for the PC" else if (info) CastState.detail.ifEmpty { "Live" } else "Live"
+        castLive?.text = if (!live) "Waiting for the ${word(CastState.kind)}" else if (info) CastState.detail.ifEmpty { "Live" } else "Live"
         infoBtn?.text = if (info) "Stream info: On" else "Stream info: Off"
         infoBtn?.visibility = if (live) View.VISIBLE else View.GONE
         testSoundBtn?.visibility = if (CastState.audioOn) View.VISIBLE else View.GONE
