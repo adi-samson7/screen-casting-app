@@ -10,8 +10,8 @@ android {
         applicationId "com.example.cast"
         minSdk 22          // Fire TV Stick (Fire OS 5+)
         targetSdk 34
-        versionCode 15
-        versionName "0.15"
+        versionCode 16
+        versionName "0.16"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

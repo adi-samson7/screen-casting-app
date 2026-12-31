@@ -2,7 +2,10 @@ package com.example.cast
 
 import android.app.Activity
 import android.graphics.Color
+import android.content.Context
 import android.media.AudioAttributes
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -86,10 +89,12 @@ class ReceiverActivity : TvActivity() {
     private var tvVolume = 1.0
     private var failures = 0
     private var closed = false
+    private val wifiLocks = ArrayList<WifiManager.WifiLock>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        holdWifi()
         phoneMode = intent.getStringExtra(MainActivity.EXTRA_MODE) == MainActivity.MODE_PHONE
         addr = intent.getStringExtra(MainActivity.EXTRA_ADDR) ?: if (phoneMode) "" else run { finish(); return }
         pcLabel = intent.getStringExtra(MainActivity.EXTRA_NAME) ?: addr
@@ -415,6 +420,18 @@ class ReceiverActivity : TvActivity() {
         }
     }
 
+    /**
+     * Keep the Wi-Fi radio fully awake while this screen is open. With power saving, the radio naps between packets and
+     * the router has to hold bursts for it: on a TV stick that means late or lost packets, i.e. stutter and blocky video.
+     */
+    private fun holdWifi() {
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        @Suppress("DEPRECATION")
+        val modes = if (Build.VERSION.SDK_INT >= 29) listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+                    else listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        for (mode in modes) try { wifiLocks.add(wm.createWifiLock(mode, "nav-cast-receiver-$mode").apply { setReferenceCounted(false); acquire() }) } catch (_: Exception) {}
+    }
+
     // ---------------- lifecycle ----------------
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -432,6 +449,8 @@ class ReceiverActivity : TvActivity() {
     override fun onDestroy() {
         closed = true
         ui.removeCallbacksAndMessages(null)
+        for (l in wifiLocks) try { l.release() } catch (_: Exception) {}
+        wifiLocks.clear()
         ws?.close(1000, null); ws = null
         host?.stop(); host = null              // tells the phone the cast is over
         resetPeer()

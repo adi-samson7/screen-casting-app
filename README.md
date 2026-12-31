@@ -23,7 +23,7 @@
 
 - **PC → TV mirroring** of the whole screen and system sound, H.264 encoded on the PC's GPU and decoded in hardware on the TV.
 - **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. The sound plays on the PC by default; switch to the phone or both at any time.
-- **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The sound plays on the TV by default.
+- **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The stream is sized for the TV (a portrait phone is sent at TV height, not full phone height) and kept at a steady frame rate even on a still screen, so small TV sticks stay smooth. The sound plays on the TV by default.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
 - **Automatic discovery and 6-digit pairing**: the TV lists PCs and the phone lists PCs and TVs by name; nothing connects without the code.
 - **Quality presets** from 720p30 to 1080p60, plus **Always smooth** to keep the picture responsive on a still screen.
@@ -134,7 +134,7 @@ android/phone/       Phone sender app
 |---|---|
 | TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks; or use **Connect by address** on the TV. |
 | `adb` can't connect | Check ADB debugging is on and the TV's IP is current; accept the prompt on the TV. |
-| Choppy picture | Choose **Smooth** quality and use 5 GHz Wi-Fi if possible. |
+| Choppy picture | Choose **Smooth** quality and use 5 GHz Wi-Fi if possible. A Wi-Fi extender between the router and the TV cuts the speed a lot: connect the TV (or the phone) to the main router if you can. |
 | No sound from some phone apps | Streaming apps and some games block sound capture on Android. |
 | Old logo on the Fire TV home screen | Install TV app v0.15 or newer (it uses new image names, so the home screen loads the new logo). If a tile still shows the old one, restart the Fire TV once: **Settings → My Fire TV → Restart**. |
 

@@ -86,6 +86,7 @@ class CastService : Service() {
     private var projectionData: Intent? = null
     private var audioWanted = false            // sound requested AND allowed
     private var word = "PC"                  // "PC" or "TV", for messages
+    private val toTv get() = word == "TV"
     private var output = "pc"                // where the sound plays: the phone, the PC (default), or both
     private var audioStatus = ""               // shown on the casting screen: "sound on" / "no sound (…)"
     private var playback: PlaybackAudio? = null
@@ -103,6 +104,7 @@ class CastService : Service() {
     private var pc: PeerConnection? = null
     private var ws: WebSocket? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var lowLatencyLock: WifiManager.WifiLock? = null
     private var pinnedToWifi = false
     private var wifiCallback: ConnectivityManager.NetworkCallback? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -154,6 +156,9 @@ class CastService : Service() {
         CastState.update { phase = CastState.Phase.CONNECTING; target = pcName; detail = ""; message = "" }
         try { wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cast-sender").apply { acquire() } } catch (_: Exception) {}
+        // Android 10+: also ask for low-latency Wi-Fi (no power-save naps between packets; Android 14 made HIGH_PERF a no-op)
+        if (Build.VERSION.SDK_INT >= 29) try { lowLatencyLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cast-sender-ll").apply { acquire() } } catch (_: Exception) {}
         pinToWifi { connect() }                    // connect only once the Wi-Fi is pinned (or after a short wait)
         return START_NOT_STICKY
     }
@@ -281,13 +286,30 @@ class CastService : Service() {
     // ---------------- capture + WebRTC ----------------
 
     /** Capture size: the phone's real screen shape, with the longer edge limited by the quality preset (even numbers). */
+    /**
+     * The size to capture the screen at. For a PC: the quality preset's long side.
+     * For a TV, also sized for how a TV shows it and what a TV stick can take:
+     * - a TV shows the picture fitted into a 16:9 screen, so a portrait phone is never shown taller than the TV (~1080 px):
+     *   capturing it 1920 px tall only wastes bitrate. TV video decoders are also often limited to 1920 x 1088.
+     * - small TV sticks lose many packets on big frames. Measured on a Fire TV Stick (2nd gen): 1920x864 rendered at
+     *   0.5-7 fps with ~600 lost packets in 30 s; 496x1088 rendered at ~26-30 fps. On a weak link (a Wi-Fi extender,
+     *   ~2 Mbit/s) 1440x640 still froze, so a landscape phone gets ~0.75 Mpx (1280x576) on Balanced.
+     * Sizes are multiples of 16 (what hardware encoders and decoders work in).
+     */
     private fun captureSize(): Pair<Int, Int> {
         val dm = DisplayMetrics()
         val display = (getSystemService(DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
         @Suppress("DEPRECATION") display.getRealMetrics(dm)
-        val scale = minOf(1.0, quality.longSide.toDouble() / maxOf(dm.widthPixels, dm.heightPixels))
+        val sw = dm.widthPixels.toDouble(); val sh = dm.heightPixels.toDouble()
+        var scale = minOf(1.0, quality.longSide / maxOf(sw, sh))
+        if (toTv) {
+            val (maxH, maxPixels) = when (quality.key) { "smooth" -> 720.0 to 0.45e6; "sharp" -> 1088.0 to 1.1e6; else -> 1088.0 to 0.75e6 }
+            scale = minOf(scale, maxH / sh, 1920.0 / sw, Math.sqrt(maxPixels / (sw * sh)))
+            fun by16(v: Double) = maxOf(16, (v.toInt() / 16) * 16)
+            return by16(sw * scale) to by16(sh * scale)
+        }
         fun even(v: Double) = maxOf(2, (v.toInt() / 2) * 2)
-        return even(dm.widthPixels * scale) to even(dm.heightPixels * scale)
+        return even(sw * scale) to even(sh * scale)
     }
 
     private fun startMedia() {
@@ -392,11 +414,17 @@ class CastService : Service() {
             if (tr != null && h264.isNotEmpty()) tr.setCodecPreferences(h264 + codecs.filter { !it.name.equals("H264", ignoreCase = true) })
         } catch (e: Throwable) { Log.w(TAG, "H.264 preference not applied", e) }
 
-        // Bitrate / frame rate cap; keep full resolution and drop frames instead when the network is tight.
+        // Bitrate / frame rate cap. Degradation DISABLED: WebRTC must not lower the frame rate or resolution on its own.
+        // Its CPU-overload detector misfires with hardware encoders on phones and throttled casts to ~6-10 fps ("limited
+        // by cpu") although the encoder could keep up. The size is already chosen for the receiver (captureSize), and the
+        // encoder still follows the bitrate: on a tight network the picture gets a little softer but stays smooth.
         try {
             val prm = sender.parameters
-            prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
-            for (e in prm.encodings) { e.maxBitrateBps = quality.bps; e.maxFramerate = quality.fps; e.scaleResolutionDownBy = 1.0 }
+            prm.degradationPreference = RtpParameters.DegradationPreference.DISABLED
+            for (e in prm.encodings) {
+                e.maxBitrateBps = quality.bps; e.maxFramerate = quality.fps; e.scaleResolutionDownBy = 1.0
+                e.minBitrateBps = (quality.bps * floorShare).toInt()   // a floor, so a short dip in the estimate doesn't turn the picture to mush
+            }
             sender.setParameters(prm)
         } catch (e: Throwable) { Log.w(TAG, "sender parameters not applied", e) }
 
@@ -428,14 +456,26 @@ class CastService : Service() {
         }
     }
 
-    /** Ask the encoder to start at (and stay near) the target bitrate instead of probing up from a low guess. */
+    /**
+     * Bitrate share kept as a floor. PC: 40% (fast recovery after a dip). TV: 15%. TV sticks are often on weak Wi-Fi (an
+     * extender, ~2 Mbit/s); a high floor makes the phone send more than the link carries, and the excess is lost: measured
+     * on a Fire TV Stick, a 40% floor lost 2-3x more packets than 15% and froze a landscape stream.
+     */
+    private val floorShare get() = if (toTv) 0.15 else 0.4
+
+    /**
+     * Ask the encoder to start near the target bitrate instead of probing up from a low guess. For a TV it starts at half,
+     * so the first second doesn't flood a weak link; the estimate climbs to the full target within seconds on a good one.
+     */
     private fun boostBitrate(sdp: String): String {
         val kbps = quality.bps / 1000
+        val start = if (toTv) kbps / 2 else kbps
+        val min = (kbps * floorShare).toInt()
         var out = sdp
         for (m in Regex("a=rtpmap:(\\d+) H264/90000").findAll(sdp)) {
             val id = m.groupValues[1]
             out = out.replace(Regex("(a=fmtp:$id [^\\r\\n]*)"),
-                "$1;x-google-start-bitrate=$kbps;x-google-min-bitrate=${kbps * 2 / 5};x-google-max-bitrate=$kbps")
+                "$1;x-google-start-bitrate=$start;x-google-min-bitrate=$min;x-google-max-bitrate=$kbps")
         }
         return out
     }
@@ -497,6 +537,9 @@ class CastService : Service() {
             val p = pc
             if (p != null && !stopped) {
                 p.getStats { report ->
+                    // frames per second going INTO the encoder (captured + keep-alive repeats)
+                    val srcFps = report.statsMap.values.firstOrNull { it.type == "media-source" && it.members["kind"] == "video" }
+                        ?.let { (it.members["framesPerSecond"] as? Number)?.toInt() } ?: -1
                     for (s in report.statsMap.values) {
                         // diagnostics: what the audio send path sees (level 0..1 of the sound going into the encoder)
                         if (s.type == "media-source" && s.members["kind"] == "audio" && ((s.members["audioLevel"] as? Number)?.toDouble() ?: 0.0) > 0.001)
@@ -511,7 +554,9 @@ class CastService : Service() {
                             "${(s.members["framesPerSecond"] as? Number)?.toInt() ?: 0} fps · " +
                             (if (kbps >= 1000) "%.1f Mbps".format(kbps / 1000.0) else "$kbps kbps") + " · $enc" +
                             (if (audioStatus.isNotEmpty()) " · $audioStatus" else "")
-                        CastState.update { detail = line }
+                        val limit = (s.members["qualityLimitationReason"] ?: "none").toString()
+                        CastState.update { detail = line + if (limit != "none") " · limited by $limit" else "" }
+                        Log.d(TAG, "video: captured $srcFps fps -> $line, limited by $limit")
                     }
                 }
             }
@@ -537,6 +582,8 @@ class CastService : Service() {
         displayListener = null
         try { wifiLock?.release() } catch (_: Exception) {}
         wifiLock = null
+        try { lowLatencyLock?.release() } catch (_: Exception) {}
+        lowLatencyLock = null
         unpinWifi()
         PhoneVolume.restore(this)
         pendingIce.clear(); remoteSet = false; lastBytes = 0; lastStatsAt = 0

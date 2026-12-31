@@ -191,7 +191,9 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(10), dp(22), dp(10)); textSize = 15f
             setOnClickListener {
                 val a = addrInput.text.toString().trim()
-                if (a.isEmpty()) homeStatus?.text = "Type the address first." else showPair(a, a, PcDiscovery.KIND_PC)
+                if (a.isEmpty()) homeStatus?.text = "Type the address first."
+                // a TV's own pairing server uses ports 41235-41244; the PC app uses 3000 and up
+                else showPair(a, a, if (a.substringAfterLast(':', "").toIntOrNull() in 41235..41244) PcDiscovery.KIND_TV else PcDiscovery.KIND_PC)
             }
         })
         col.addView(bar, LinearLayout.LayoutParams(-1, -2))

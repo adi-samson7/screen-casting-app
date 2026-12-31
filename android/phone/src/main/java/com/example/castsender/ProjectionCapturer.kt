@@ -11,6 +11,7 @@ import android.view.Surface
 import org.webrtc.CapturerObserver
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.ThreadUtils
+import org.webrtc.TimestampAligner
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -22,6 +23,12 @@ import org.webrtc.VideoSink
  * display from the same MediaProjection, and Android 14+ forbids that ("Don't take multiple captures by invoking
  * createVirtualDisplay multiple times on the same instance") and ends the cast. This class creates the virtual display once and
  * resizes it in place with VirtualDisplay.resize(), which is allowed.
+ *
+ * Keep-alive: Android only draws a new screen frame when something changes, so a still screen sends ~1 frame a second.
+ * The encoder, the bitrate estimate, the Wi-Fi radio and the receiver's decoder then all wind down, and when something
+ * moves again the picture is soft and laggy for seconds. So when no new frame has arrived since the last tick, the last
+ * frame is sent again (SurfaceTextureHelper.forceFrame()). Every frame gets a fresh timestamp: a re-sent frame keeps the
+ * old one, and WebRTC drops frames whose timestamp does not move on.
  */
 class ProjectionCapturer(
     private val permissionData: Intent,
@@ -34,6 +41,8 @@ class ProjectionCapturer(
     private var observer: CapturerObserver? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
+    private var keepAlive: Runnable? = null
+    private var lastFrameNs = 0L
 
     /** The active screen-capture session (needed to capture the phone's audio too). */
     val mediaProjection: MediaProjection? get() = projection
@@ -57,6 +66,21 @@ class ProjectionCapturer(
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, Surface(h.surfaceTexture), null, null)
         observer?.onCapturerStarted(true)
         h.startListening(this)
+        startKeepAlive(h, framerate)
+    }
+
+    private fun startKeepAlive(h: SurfaceTextureHelper, fps: Int) {
+        val periodMs = 1000L / fps.coerceIn(5, 60)
+        val r = object : Runnable {
+            override fun run() {
+                if (display == null) return
+                // still screen (no new frame since the last tick): send the last frame again, so it stays at the full rate
+                if (System.nanoTime() - lastFrameNs > periodMs * 750_000L) h.forceFrame()
+                h.handler.postDelayed(this, periodMs)
+            }
+        }
+        keepAlive = r
+        h.handler.postDelayed(r, periodMs)
     }
 
     /** The phone rotated (or the quality changed): change the capture size without recreating the display. */
@@ -68,11 +92,16 @@ class ProjectionCapturer(
         }
     }
 
-    override fun onFrame(frame: VideoFrame) { observer?.onFrameCaptured(frame) }
+    override fun onFrame(frame: VideoFrame) {
+        lastFrameNs = System.nanoTime()
+        // same picture, new timestamp (the helper releases its own frame after this returns; the wrapper holds no extra ref)
+        observer?.onFrameCaptured(VideoFrame(frame.buffer, frame.rotation, TimestampAligner.getRtcTimeNanos()))
+    }
 
     override fun stopCapture() {
         val h = helper ?: return
         ThreadUtils.invokeAtFrontUninterruptibly(h.handler) {
+            keepAlive?.let { h.handler.removeCallbacks(it) }; keepAlive = null
             h.stopListening()
             display?.release(); display = null
             projection?.let { it.unregisterCallback(callback); it.stop() }
