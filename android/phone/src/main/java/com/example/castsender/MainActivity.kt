@@ -36,7 +36,7 @@ import com.example.cast.core.TvIconView
  * The actual capture + streaming happens in [CastService].
  */
 class MainActivity : Activity() {
-    private companion object {
+    companion object {
         const val REQ_CAPTURE = 100
         const val REQ_NOTIFY = 101
         const val REQ_MIC = 102
@@ -267,7 +267,9 @@ class MainActivity : Activity() {
 
         col.addView(TextView(this).apply { text = "Quality"; textSize = 14f; setTextColor(Glass.SUB); setPadding(0, dp(22), 0, dp(8)) })
         val qrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val qdesc = TextView(this).apply { textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0) }
         fun drawQuality() {
+            qdesc.text = quality.sub
             qrow.removeAllViews()
             for (q in Quality.ALL) qrow.addView(Glass.pill(this, q.label, q.key == quality.key).apply {
                 textSize = 14f; setPadding(dp(8), dp(12), dp(8), dp(12))
@@ -276,28 +278,16 @@ class MainActivity : Activity() {
         }
         drawQuality()
         col.addView(qrow, LinearLayout.LayoutParams(-1, -2))
-        col.addView(TextView(this).apply { text = "Smooth is easiest on the phone's battery and Wi-Fi."; textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0) })
+        col.addView(qdesc, LinearLayout.LayoutParams(-1, -2))
 
         // sound: needs Android 10+ (Android's playback capture)
         val canSound = Build.VERSION.SDK_INT >= 29
-        val soundRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Glass.panel(this@MainActivity, 28); setPadding(dp(20), dp(12), dp(12), dp(12))
-        }
-        soundRow.addView(TextView(this).apply {
-            text = if (canSound) "Share phone sound" else "Phone sound needs Android 10 or newer"
-            textSize = 16f; setTextColor(if (canSound) Glass.TEXT else Glass.SUB)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (canSound) soundRow.addView(Glass.pill(this, if (shareSound) "On" else "Off", shareSound).apply {
-            textSize = 14f; setPadding(dp(22), dp(8), dp(22), dp(8))
-            setOnClickListener {
-                shareSound = !shareSound
-                prefs.edit().putBoolean("sound", shareSound).apply()
-                text = if (shareSound) "On" else "Off"
-                background = Glass.focusable(this@MainActivity, 40, if (shareSound) Color.parseColor("#2DD4BF") else null)
-                pairOutputView?.visibility = if (shareSound) View.VISIBLE else View.GONE
-            }
-        })
+        val soundRow = switchRow(if (canSound) "Share phone sound" else "Phone sound needs Android 10 or newer", shareSound,
+            if (!canSound) null else { on ->
+                shareSound = on
+                prefs.edit().putBoolean("sound", on).apply()
+                pairOutputView?.visibility = if (on) View.VISIBLE else View.GONE
+            })
         col.addView(soundRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
         if (canSound) col.addView(TextView(this).apply {
             text = "Some apps (streaming apps, some games) block sound capture."
@@ -314,6 +304,13 @@ class MainActivity : Activity() {
             })
         }
 
+        col.addView(switchRow("Stream info", prefs.getBoolean("streamInfo", false)) { on -> prefs.edit().putBoolean("streamInfo", on).apply() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        col.addView(TextView(this).apply {
+            text = "Shows resolution, frame rate and bitrate on the ${word(kind)} and here. You can switch it while casting, here or on the ${word(kind)}."
+            textSize = 12f; setTextColor(Glass.FAINT); setPadding(0, dp(8), 0, 0)
+        })
+
         col.addView(Glass.pill(this, "Start casting", true).apply {
             textSize = 18f; setPadding(dp(20), dp(16), dp(20), dp(16)); setOnClickListener { startPressed() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(26) })
@@ -323,6 +320,30 @@ class MainActivity : Activity() {
             code.requestFocus()
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(code, InputMethodManager.SHOW_IMPLICIT)
         }, 250)
+    }
+
+    /** A glass row with a label and an On/Off pill; [onChange] null: label only (the feature is unavailable). */
+    private fun switchRow(label: String, initial: Boolean, onChange: ((Boolean) -> Unit)?): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Glass.panel(this@MainActivity, 28); setPadding(dp(20), dp(12), dp(12), dp(12))
+        }
+        row.addView(TextView(this).apply {
+            text = label; textSize = 16f; setTextColor(if (onChange != null) Glass.TEXT else Glass.SUB)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (onChange != null) {
+            var on = initial
+            row.addView(Glass.pill(this, if (on) "On" else "Off", on).apply {
+                textSize = 14f; setPadding(dp(22), dp(8), dp(22), dp(8))
+                setOnClickListener {
+                    on = !on
+                    text = if (on) "On" else "Off"
+                    background = Glass.focusable(this@MainActivity, 40, if (on) Color.parseColor("#2DD4BF") else null)
+                    onChange(on)
+                }
+            })
+        }
+        return row
     }
 
     private fun startPressed() {
@@ -372,6 +393,7 @@ class MainActivity : Activity() {
             .putExtra(CastService.EXTRA_CODE, code).putExtra(CastService.EXTRA_QUALITY, quality.key)
             .putExtra(CastService.EXTRA_AUDIO, shareSound)
             .putExtra(CastService.EXTRA_OUTPUT, outputMode)
+            .putExtra(CastService.EXTRA_STATS, prefs.getBoolean("streamInfo", false))
             .putExtra(CastService.EXTRA_DATA, data)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
         showCasting()
@@ -392,10 +414,15 @@ class MainActivity : Activity() {
         card.addView(castTitle)
         castLive = TextView(this).apply { textSize = 13f; setTextColor(Glass.SUB); gravity = Gravity.CENTER }
         card.addView(castLive)
-        // stream info (resolution, fps, bitrate, encoder): off by default, can be switched while casting
+        // stream info (resolution, fps, bitrate, encoder) here and on the receiver: can be switched while casting
         infoBtn = Glass.chip(this, "").apply {
             textSize = 13f; isFocusable = true; isClickable = true
-            setOnClickListener { prefs.edit().putBoolean("streamInfo", !prefs.getBoolean("streamInfo", false)).apply(); refreshCasting() }
+            setOnClickListener {
+                val on = !prefs.getBoolean("streamInfo", false)
+                prefs.edit().putBoolean("streamInfo", on).apply()
+                startService(Intent(this@MainActivity, CastService::class.java).setAction(CastService.ACTION_STATS).putExtra(CastService.EXTRA_STATS, on))
+                refreshCasting()
+            }
         }
         card.addView(infoBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         // where the sound plays (only while sound is really being sent); changes take effect at once
@@ -431,7 +458,6 @@ class MainActivity : Activity() {
         val info = prefs.getBoolean("streamInfo", false)
         castLive?.text = if (!live) "Waiting for the ${word(CastState.kind)}" else if (info) CastState.detail.ifEmpty { "Live" } else "Live"
         infoBtn?.text = if (info) "Stream info: On" else "Stream info: Off"
-        infoBtn?.visibility = if (live) View.VISIBLE else View.GONE
         testSoundBtn?.visibility = if (CastState.audioOn) View.VISIBLE else View.GONE
         castOutput?.let { it.view.visibility = if (CastState.audioOn) View.VISIBLE else View.GONE; it.select(CastState.output) }
     }

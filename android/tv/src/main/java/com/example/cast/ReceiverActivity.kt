@@ -7,6 +7,8 @@ import android.media.AudioAttributes
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.media.AudioManager
+import android.media.MediaCodecList
+import android.util.Log
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -75,6 +77,22 @@ class ReceiverActivity : TvActivity() {
     private fun tvName(): String =
         (try { android.provider.Settings.Global.getString(contentResolver, "device_name") } catch (_: Exception) { null })
             ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL ?: "Fire TV"
+
+    /**
+     * The biggest picture this TV's H.264 hardware decoder takes, e.g. {"w":1920,"h":1088} on a Fire TV Stick (2nd gen).
+     * Sent to the PC / phone so they never send a bigger stream (the picture would stay black). WebRTC only uses hardware
+     * H.264 decoders here, so the software ones (OMX.google.*, c2.android.*) are left out.
+     */
+    private val decoderLimit: JSONObject? by lazy {
+        try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { c -> !c.isEncoder && !c.name.startsWith("OMX.google.") && !c.name.startsWith("c2.android.") &&
+                    c.supportedTypes.any { it.equals("video/avc", ignoreCase = true) } }
+                .mapNotNull { it.getCapabilitiesForType("video/avc").videoCapabilities }
+                .maxByOrNull { it.supportedWidths.upper.toLong() * it.supportedHeights.upper }
+                ?.let { JSONObject().put("w", it.supportedWidths.upper).put("h", it.supportedHeights.upper) }
+        } catch (e: Exception) { null }.also { Log.i("Receiver", "H.264 decoder limit: $it") }
+    }
 
     private var ws: WebSocket? = null
     private var host: PhoneHost? = null                 // phone mode only
@@ -202,7 +220,7 @@ class ReceiverActivity : TvActivity() {
                     if (webSocket !== ws) return@post
                     failures = 0
                     setStatus("ready")
-                    send(JSONObject().put("type", "register").put("name", tvName()))
+                    send(JSONObject().put("type", "register").put("name", tvName()).put("decoder", decoderLimit))
                 }
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -216,7 +234,7 @@ class ReceiverActivity : TvActivity() {
 
     /** Phone mode: this TV is the server. */
     private fun startPhoneHost() {
-        host = PhoneHost(tvName(),
+        host = PhoneHost(tvName(), decoderLimit,
             onCode = { codeView.text = it; setStatus("ready") },
             onMessage = { handle(it) },
             onPhoneGone = { resetPeer() },
@@ -364,7 +382,11 @@ class ReceiverActivity : TvActivity() {
 
     // Stream info at the bottom of the screen. Select/OK toggles it; the choice is remembered.
     private var showStats = false
-    private fun toggleStats() = setStats(!showStats, announce = true)
+    /** OK on the remote. The sender is told too, so its Stream info switch shows the same. */
+    private fun toggleStats() {
+        setStats(!showStats, announce = true)
+        send(JSONObject().put("type", "stats-visible").put("show", showStats))
+    }
     /** [announce]: show a short message (when toggled from the remote). The PC tickbox sets it silently. */
     private fun setStats(on: Boolean, announce: Boolean) {
         showStats = on

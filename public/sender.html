@@ -242,10 +242,10 @@
   <div class="pills" id="qpills"></div>
   <div class="note" id="qdesc"></div>
   <select id="quality" hidden>
-    <option value="smooth" data-short="Smooth" data-desc="720p · 30 fps · 3 Mbps. Best on weak Wi-Fi.">Smooth</option>
-    <option value="balanced" data-short="Balanced" data-desc="1080p · 30 fps · 6 Mbps. Good for most things." selected>Balanced</option>
-    <option value="sharp" data-short="Sharp" data-desc="1080p · 30 fps · 10 Mbps. Crisp text and slides.">Sharp</option>
-    <option value="motion" data-short="Motion" data-desc="1080p · 60 fps · 12 Mbps. Games and sport.">Fast motion</option>
+    <option value="smooth" data-short="Smooth" data-desc="720p · 30 fps · up to 3 Mbps. Best on weak Wi-Fi.">Smooth</option>
+    <option value="balanced" data-short="Balanced" data-desc="1080p · 30 fps · up to 6 Mbps. Good for most things." selected>Balanced</option>
+    <option value="sharp" data-short="Sharp" data-desc="1080p, up to 2K when the network, this screen and the TV allow · 30 fps · up to 16 Mbps. Crisp text.">Sharp</option>
+    <option value="motion" data-short="Motion" data-desc="1080p · 60 fps · up to 12 Mbps. Games and sport.">Fast motion</option>
   </select>
  </div>
 
@@ -362,7 +362,10 @@ $('rxFull').onclick = () => $('rxFrame').requestFullscreen().catch(() => {});
 const toReceiver = (msg) => { try { $('rxFrame').contentWindow.postMessage(msg, location.origin); } catch {} };
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data) return;
-  if (e.data.cast === 'receiving') { showTab('receive'); $('rxStop').hidden = false; toReceiver({ cast: 'info', show: $('rxInfo').checked }); }
+  if (e.data.cast === 'info') {          // switched on the phone: this switch follows
+    $('rxInfo').checked = !!e.data.show; try { localStorage.setItem('navRxInfo', e.data.show ? '1' : '0'); } catch {}
+  }
+  else if (e.data.cast === 'receiving') { showTab('receive'); $('rxStop').hidden = false; toReceiver({ cast: 'info', show: $('rxInfo').checked }); }
   else if (e.data.cast === 'idle') $('rxStop').hidden = true;
 });
 $('rxStop').onclick = () => { toReceiver({ cast: 'stop' }); $('rxStop').hidden = true; };
@@ -391,12 +394,12 @@ async function copyText(text, button) {
 }
 
 const setStatus = (t) => statusEl.textContent = t;
-// degr: what the encoder gives up when the network is tight. 'maintain-resolution' keeps the picture at full
-// size and drops frames instead, so it doesn't shrink and then slowly climb back up.
+// w x h is the top size. 'maintain-framerate': when the network can't carry it, the encoder sends a smaller picture
+// (Sharp: 2K -> 1080p first) and keeps the frame rate, instead of dropping frames (stutter); it goes back up by itself.
 const QUALITY = {
-  smooth:   { w: 1280, h: 720,  fps: 30, bps: 3_000_000,  degr: 'maintain-resolution' },
-  balanced: { w: 1920, h: 1080, fps: 30, bps: 6_000_000,  degr: 'maintain-resolution' },
-  sharp:    { w: 1920, h: 1080, fps: 30, bps: 10_000_000, degr: 'maintain-resolution' },
+  smooth:   { w: 1280, h: 720,  fps: 30, bps: 3_000_000,  degr: 'maintain-framerate' },
+  balanced: { w: 1920, h: 1080, fps: 30, bps: 6_000_000,  degr: 'maintain-framerate' },
+  sharp:    { w: 2560, h: 1440, fps: 30, bps: 16_000_000, degr: 'maintain-framerate' },
   motion:   { w: 1920, h: 1080, fps: 60, bps: 12_000_000, degr: 'maintain-framerate' },
 };
 const Q = () => QUALITY[$('quality').value];
@@ -476,7 +479,7 @@ function startKeepAlive(track, fps) {
   } catch (e) { console.warn('Always-smooth mode unavailable, sending the raw capture', e); return null; }
 }
 // ==KEEPALIVE-END==
-let tvName = 'Fire TV';
+let tvName = 'Fire TV', tvDecoder = null;
 // ---- Sound panel ----
 // The TV and the PC are switched independently, so both can play at once.
 // When a cast starts, the sound goes to the TV only: the PC is muted automatically (pcAutoMuted). If you don't touch the
@@ -567,7 +570,10 @@ async function start() {
   ws.onmessage = async (e) => {
     const m = JSON.parse(e.data);
     if (m.type === 'error') { setStatus(m.message); cleanup(); }
-    else if (m.type === 'joined') { tvName = m.name || 'Fire TV'; await beginPeer(); }
+    else if (m.type === 'joined') { tvName = m.name || 'Fire TV'; tvDecoder = m.decoder || null; await beginPeer(); }
+    else if (m.type === 'stats-visible') {    // switched on the TV (OK on the remote): this switch follows
+      $('showInfo').checked = !!m.show; applyInfo(); try { localStorage.setItem('navInfo', m.show ? '1' : '0'); } catch {}
+    }
     else if (m.type === 'answer') await pc.setRemoteDescription({ type: m.answer.type, sdp: boostBitrate(m.answer.sdp) });
     else if (m.type === 'candidate' && pc) { try { await pc.addIceCandidate(m.candidate); } catch {} }
     else if (m.type === 'audio-state') {
@@ -588,14 +594,25 @@ function stereoOpus(sdp) {
     head + params.replace(/;?(stereo|sprop-stereo|maxaveragebitrate|cbr)=\d+/g, '') + ';stereo=1;sprop-stereo=1;maxaveragebitrate=192000;cbr=0');
 }
 
-// Make the encoder start at (and stay near) the target bitrate instead of probing up from a low guess.
-// Without this, after a quiet period the picture is small/soft and takes seconds to climb back to full size.
+// Start the encoder at half the target, at most 4 Mbit/s: on a Fire TV Stick an 8 Mbit/s start flooded its Wi-Fi (1,300
+// packets lost, picture frozen ~8 s), while a 4 Mbit/s start climbed to 13.5 Mbit/s within seconds without a loss.
+// Keep a floor of 15%, so a quiet screen doesn't sink the estimate to nothing. A higher floor (it was 40%) makes the PC send more than a
+// weak TV link carries (a Wi-Fi extender: ~2 Mbit/s), and the excess is lost: on a Fire TV Stick that lost 2-3x more
+// packets and froze the picture.
 function boostBitrate(sdp) {
   const kbps = Math.round(Q().bps / 1000);
   const ids = [...sdp.matchAll(/a=rtpmap:(\d+) H264\/90000/g)].map((x) => x[1]);
   for (const id of ids)
-    sdp = sdp.replace(new RegExp('(a=fmtp:' + id + ' [^\\r\\n]*)'), `$1;x-google-start-bitrate=${kbps};x-google-min-bitrate=${Math.round(kbps * 0.4)};x-google-max-bitrate=${kbps}`);
+    sdp = sdp.replace(new RegExp('(a=fmtp:' + id + ' [^\\r\\n]*)'), `$1;x-google-start-bitrate=${Math.min(Math.round(kbps / 2), 4000)};x-google-min-bitrate=${Math.round(kbps * 0.15)};x-google-max-bitrate=${kbps}`);
   return sdp;
+}
+
+// How much to shrink the picture so the receiver can decode it, in either orientation. A Fire TV Stick (2nd gen) takes
+// 1920x1088 at most: a 2K picture would stay black. Receivers that don't say (older TV apps) get that limit too.
+function fitDecoder(w, h) {
+  const d = tvDecoder || { w: 1920, h: 1088 };
+  const fit = Math.max(Math.min(d.w / w, d.h / h), Math.min(d.h / w, d.w / h));
+  return fit < 1 ? 1 / fit : 1;
 }
 
 async function beginPeer() {
@@ -625,7 +642,9 @@ async function beginPeer() {
   // Prefer smooth motion, and raise bitrate for a crisp desktop on a LAN.
   const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
   const params = sender.getParameters();
-  params.encodings = [{ maxBitrate: Q().bps, maxFramerate: Q().fps, scaleResolutionDownBy: 1, priority: 'high', networkPriority: 'high' }];
+  const cap = stream.getVideoTracks()[0].getSettings();     // the real capture size (a 1080p screen gives no 2K)
+  const down = fitDecoder(cap.width || Q().w, cap.height || Q().h);
+  params.encodings = [{ maxBitrate: Q().bps, maxFramerate: Q().fps, scaleResolutionDownBy: down, priority: 'high', networkPriority: 'high' }];
   params.degradationPreference = Q().degr;
   await sender.setParameters(params).catch(() => {});
 

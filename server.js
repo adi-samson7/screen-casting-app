@@ -152,14 +152,16 @@ function attachSignaling(server) {
       if (m.type === 'register') {               // receiver (TV)
         const code = newCode();
         const tvName = String(m.name || 'Fire TV').slice(0, 40);
-        rooms.set(code, { receiver: ws, sender: null, name: tvName });
+        // decoder: the biggest picture the receiver can decode ({w, h}); the sender keeps its stream within it
+        const d = m.decoder, decoder = d && d.w > 0 && d.h > 0 ? { w: Math.round(d.w), h: Math.round(d.h) } : undefined;
+        rooms.set(code, { receiver: ws, sender: null, name: tvName, decoder });
         ws.code = code; ws.role = 'receiver';
         send(ws, { type: 'registered', code, pcName: deviceName() });
       } else if (m.type === 'join') {            // sender (PC)
         const room = rooms.get(String(m.code));
         if (!room) return send(ws, { type: 'error', message: 'Invalid code' });
         room.sender = ws; ws.code = String(m.code); ws.role = 'sender';
-        send(ws, { type: 'joined', name: room.name });
+        send(ws, { type: 'joined', name: room.name, decoder: room.decoder });
         send(room.receiver, { type: 'sender-joined' });
       } else if (RELAY.includes(m.type)) {
         const room = rooms.get(ws.code);

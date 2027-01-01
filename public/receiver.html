@@ -15,6 +15,7 @@
   #info { position: fixed; left: 12px; bottom: 12px; z-index: 5; display: none; font: 12px/1.5 system-ui, sans-serif; color: #e8f6ff;
           background: rgba(6, 10, 21, .62); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 6px 10px; pointer-events: none; }
   #status { position: fixed; bottom: 12px; right: 16px; font-size: clamp(11px, 2.3vw, 20px); color: #678; }
+  body.nocursor, body.nocursor * { cursor: none !important; }   /* mouse still over the picture: hide the pointer */
 </style>
 </head>
 <body>
@@ -70,7 +71,7 @@ function reportAudio() {
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}`);
-  ws.onopen = () => { statusEl.textContent = 'ready'; ws.send(JSON.stringify({ type: 'register', name: myName || undefined })); };
+  ws.onopen = () => { statusEl.textContent = 'ready'; ws.send(JSON.stringify({ type: 'register', name: myName || undefined, decoder: { w: 4096, h: 2160 } })); };
   ws.onclose = () => { statusEl.textContent = 'reconnecting…'; resetPeer(); setTimeout(connect, 2000); };
   ws.onmessage = async (e) => {
     const m = JSON.parse(e.data);
@@ -79,7 +80,7 @@ function connect() {
     else if (m.type === 'offer') await handleOffer(m);
     else if (m.type === 'candidate' && pc) { try { await pc.addIceCandidate(m.candidate); } catch {} }
     else if (m.type === 'audio-output') { tvMuted = !!m.muted; tvVolume = Math.max(0, Math.min(1, m.volume)); applyAudio(); showAudioBadge(); }
-    else if (m.type === 'stats-visible') setInfo(!!m.show);
+    else if (m.type === 'stats-visible') { setInfo(!!m.show); tellParent({ cast: 'info', show: !!m.show }); }   // the sender switched it: the PC app's switch follows
     else if (m.type === 'bye') resetPeer();
   };
 }
@@ -100,6 +101,7 @@ async function handleOffer(m) {
     applyAudio();
     video.style.display = 'block'; idle.style.display = 'none';
     tellParent({ cast: 'receiving' });   // lets the PC app jump to the Receive tab and show its Stop button
+    wakeCursor();
     video.play().catch((err) => { statusEl.textContent = 'play blocked: ' + err.name + ' - press OK on remote'; });
     statusEl.textContent = 'receiving stream…';
   };
@@ -121,6 +123,7 @@ function resetPeer() {
   if (wasReceiving) tellParent({ cast: 'idle' });
   $('info').style.display = 'none';
   video.srcObject = null;
+  wakeCursor();
   video.style.display = 'none'; idle.style.display = 'flex';
   if (ws && ws.readyState === 1) statusEl.textContent = 'ready';
 }
@@ -152,8 +155,19 @@ window.addEventListener('message', (e) => {
   if (e.data.cast === 'stop') {          // "Stop casting" in the PC app: tell the phone, then drop the stream
     if (pc && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'bye' }));
     resetPeer(); statusEl.textContent = 'Stopped';
-  } else if (e.data.cast === 'info') setInfo(!!e.data.show);
+  } else if (e.data.cast === 'info') {   // the PC app's Stream info switch: show it here and tell the phone, so its switch follows
+    setInfo(!!e.data.show);
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stats-visible', show: !!e.data.show }));
+  }
 });
+
+// ---- mouse pointer: hidden after 2.5 s without movement while a picture is shown ----
+function wakeCursor() {
+  document.body.classList.remove('nocursor');
+  clearTimeout(wakeCursor.t);
+  wakeCursor.t = setTimeout(() => { if (video.srcObject) document.body.classList.add('nocursor'); }, 2500);
+}
+document.addEventListener('mousemove', wakeCursor);
 
 // ---- stream info (resolution, fps, bitrate, decoder): off by default ----
 let showInfo = false, lastBytes = 0, lastAt = 0;

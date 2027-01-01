@@ -22,7 +22,7 @@ import kotlin.random.Random
  *
  * - A small WebSocket server speaks the same signaling protocol as server.js, with this TV as the receiver:
  *   the phone sends {"type":"join","code"}; a correct code gets {"type":"joined","name"}, a wrong one {"type":"error"}.
- *   After that, offer / candidate / audio-output / bye from the phone are handed to [onMessage], and [send] goes back.
+ *   After that, offer / candidate / audio-output / stats-visible / bye from the phone are handed to [onMessage], and [send] goes back.
  * - Every 2 seconds the TV announces itself with a UDP broadcast "NAVTV|<port>|<name>" to port 41234, which is how the
  *   phone app lists it next to the PCs.
  *
@@ -30,6 +30,7 @@ import kotlin.random.Random
  */
 class PhoneHost(
     private val tvName: String,
+    private val decoder: JSONObject?,                     // this TV's decoder limit, told to the phone so its stream fits
     private val onCode: (String) -> Unit,                 // the code to show on screen
     private val onMessage: (JSONObject) -> Unit,          // signaling messages from the paired phone
     private val onPhoneGone: () -> Unit,                  // the paired phone disconnected
@@ -90,7 +91,7 @@ class PhoneHost(
                         conn.send(JSONObject().put("type", "error").put("message", "The TV is already showing another device.").toString())
                     else -> {
                         phone = conn
-                        conn.send(JSONObject().put("type", "joined").put("name", tvName).toString())
+                        conn.send(JSONObject().put("type", "joined").put("name", tvName).put("decoder", decoder).toString())
                         ui.post { if (running) onMessage(JSONObject().put("type", "sender-joined")) }
                     }
                 }

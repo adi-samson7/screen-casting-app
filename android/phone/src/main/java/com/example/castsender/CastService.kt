@@ -69,6 +69,8 @@ class CastService : Service() {
         const val EXTRA_QUALITY = "quality"
         const val ACTION_OUTPUT = "com.example.castsender.OUTPUT"   // change where the sound plays while casting
         const val EXTRA_OUTPUT = "output"      // "phone" | "pc" | "both"
+        const val ACTION_STATS = "com.example.castsender.STATS"     // show / hide stream info on the receiver while casting
+        const val EXTRA_STATS = "stats"        // true: the receiver shows stream info (resolution, fps, lost packets)
         const val EXTRA_AUDIO = "audio"        // true: also send the phone's sound (Android 10+, needs the microphone permission)
         const val EXTRA_DATA = "projection"    // result Intent of the screen-capture permission dialog
         private const val CHANNEL = "cast"
@@ -86,8 +88,10 @@ class CastService : Service() {
     private var projectionData: Intent? = null
     private var audioWanted = false            // sound requested AND allowed
     private var word = "PC"                  // "PC" or "TV", for messages
-    private val toTv get() = word == "TV"
     private var output = "pc"                // where the sound plays: the phone, the PC (default), or both
+    private var statsOn = false              // stream info shown on the receiver
+    private var decoderW = 1920               // the biggest picture the receiver can decode (either way round); receivers
+    private var decoderH = 1088               // that don't say (older apps) get a Fire TV Stick's 1920x1088
     private var audioStatus = ""               // shown on the casting screen: "sound on" / "no sound (…)"
     private var playback: PlaybackAudio? = null
     private var adm: JavaAudioDeviceModule? = null
@@ -127,6 +131,11 @@ class CastService : Service() {
                 else stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_STATS -> {                                        // live switch from the casting screen
+                statsOn = intent.getBooleanExtra(EXTRA_STATS, false)
+                if (CastState.phase != CastState.Phase.IDLE && !stopped) sendStats() else stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_START -> {}
             else -> { stopSelf(); return START_NOT_STICKY }
         }
@@ -139,6 +148,7 @@ class CastService : Service() {
         code = intent.getStringExtra(EXTRA_CODE) ?: ""
         quality = Quality.of(intent.getStringExtra(EXTRA_QUALITY))
         output = intent.getStringExtra(EXTRA_OUTPUT).let { if (it == "phone" || it == "both") it else "pc" }
+        statsOn = intent.getBooleanExtra(EXTRA_STATS, false)
         val askedForSound = intent.getBooleanExtra(EXTRA_AUDIO, false)
         audioWanted = askedForSound && Build.VERSION.SDK_INT >= 29 &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -183,6 +193,9 @@ class CastService : Service() {
     private fun sendOutputToPc() {
         if (audioWanted) send(JSONObject().put("type", "audio-output").put("muted", output == "phone").put("volume", 1.0))
     }
+
+    /** The TV and the PC's Receive tab show their stream info when told (the PC app sends a TV the same message). */
+    private fun sendStats() = send(JSONObject().put("type", "stats-visible").put("show", statsOn))
 
     // ---------------- network ----------------
 
@@ -274,42 +287,40 @@ class CastService : Service() {
 
     private fun handle(m: JSONObject) {
         when (m.optString("type")) {
-            "joined" -> startMedia()                                   // the PC accepted our code: now capture and send
+            "joined" -> {                                              // the receiver accepted our code: now capture and send
+                m.optJSONObject("decoder")?.let { d -> if (d.optInt("w") > 0 && d.optInt("h") > 0) { decoderW = d.optInt("w"); decoderH = d.optInt("h") } }
+                sendStats(); startMedia()
+            }
+            "stats-visible" -> {                                       // switched on the receiver: the phone's switch follows
+                statsOn = m.optBoolean("show")
+                getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).edit().putBoolean("streamInfo", statsOn).apply()
+                CastState.update {}
+            }
             "error" -> stopCasting(m.optString("message", "The $word refused the code"))
             "answer" -> onAnswer(m.getJSONObject("answer").getString("sdp"))
             "candidate" -> addRemoteCandidate(m.getJSONObject("candidate"))
             "bye" -> stopCasting("The $word ended the cast")
-            // audio-output / audio-state / stats-visible are for TV receivers: ignored here
+            // audio-state (the receiver's sound report) is not used here
         }
     }
 
     // ---------------- capture + WebRTC ----------------
 
-    /** Capture size: the phone's real screen shape, with the longer edge limited by the quality preset (even numbers). */
     /**
-     * The size to capture the screen at. For a PC: the quality preset's long side.
-     * For a TV, also sized for how a TV shows it and what a TV stick can take:
-     * - a TV shows the picture fitted into a 16:9 screen, so a portrait phone is never shown taller than the TV (~1080 px):
-     *   capturing it 1920 px tall only wastes bitrate. TV video decoders are also often limited to 1920 x 1088.
-     * - small TV sticks lose many packets on big frames. Measured on a Fire TV Stick (2nd gen): 1920x864 rendered at
-     *   0.5-7 fps with ~600 lost packets in 30 s; 496x1088 rendered at ~26-30 fps. On a weak link (a Wi-Fi extender,
-     *   ~2 Mbit/s) 1440x640 still froze, so a landscape phone gets ~0.75 Mpx (1280x576) on Balanced.
-     * Sizes are multiples of 16 (what hardware encoders and decoders work in).
+     * The size to capture the screen at: the phone's own shape, with the longer edge at the preset's size (720p: 1280,
+     * 1080p: 1920, 2K: 2560; never more than the screen has), and small enough for the receiver's video decoder in either
+     * orientation (a Fire TV Stick takes 1920x1088: a portrait phone fits as 864x1920, a landscape one as 1920x864).
+     * Multiples of 16, what hardware encoders and decoders work in. On a weak network WebRTC sends it smaller for a while.
      */
     private fun captureSize(): Pair<Int, Int> {
         val dm = DisplayMetrics()
         val display = (getSystemService(DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
         @Suppress("DEPRECATION") display.getRealMetrics(dm)
         val sw = dm.widthPixels.toDouble(); val sh = dm.heightPixels.toDouble()
-        var scale = minOf(1.0, quality.longSide / maxOf(sw, sh))
-        if (toTv) {
-            val (maxH, maxPixels) = when (quality.key) { "smooth" -> 720.0 to 0.45e6; "sharp" -> 1088.0 to 1.1e6; else -> 1088.0 to 0.75e6 }
-            scale = minOf(scale, maxH / sh, 1920.0 / sw, Math.sqrt(maxPixels / (sw * sh)))
-            fun by16(v: Double) = maxOf(16, (v.toInt() / 16) * 16)
-            return by16(sw * scale) to by16(sh * scale)
-        }
-        fun even(v: Double) = maxOf(2, (v.toInt() / 2) * 2)
-        return even(sw * scale) to even(sh * scale)
+        val fitsDecoder = maxOf(minOf(decoderW / sw, decoderH / sh), minOf(decoderH / sw, decoderW / sh))
+        val scale = minOf(1.0, quality.longSide / maxOf(sw, sh), fitsDecoder)
+        fun by16(v: Double) = maxOf(16, (v.toInt() / 16) * 16)
+        return by16(sw * scale) to by16(sh * scale)
     }
 
     private fun startMedia() {
@@ -414,13 +425,13 @@ class CastService : Service() {
             if (tr != null && h264.isNotEmpty()) tr.setCodecPreferences(h264 + codecs.filter { !it.name.equals("H264", ignoreCase = true) })
         } catch (e: Throwable) { Log.w(TAG, "H.264 preference not applied", e) }
 
-        // Bitrate / frame rate cap. Degradation DISABLED: WebRTC must not lower the frame rate or resolution on its own.
-        // Its CPU-overload detector misfires with hardware encoders on phones and throttled casts to ~6-10 fps ("limited
-        // by cpu") although the encoder could keep up. The size is already chosen for the receiver (captureSize), and the
-        // encoder still follows the bitrate: on a tight network the picture gets a little softer but stays smooth.
+        // Bitrate / frame rate cap. MAINTAIN_FRAMERATE: when the network can't carry the full size, WebRTC sends a smaller
+        // picture for a while (Sharp: 2K -> 1080p first) and keeps the frame rate, instead of dropping frames (stutter).
+        // Not BALANCED: that also lowers the frame rate, and its CPU-overload detector misfired on phones ("limited by
+        // cpu", ~6-10 fps) although the encoder could keep up.
         try {
             val prm = sender.parameters
-            prm.degradationPreference = RtpParameters.DegradationPreference.DISABLED
+            prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             for (e in prm.encodings) {
                 e.maxBitrateBps = quality.bps; e.maxFramerate = quality.fps; e.scaleResolutionDownBy = 1.0
                 e.minBitrateBps = (quality.bps * floorShare).toInt()   // a floor, so a short dip in the estimate doesn't turn the picture to mush
@@ -457,19 +468,20 @@ class CastService : Service() {
     }
 
     /**
-     * Bitrate share kept as a floor. PC: 40% (fast recovery after a dip). TV: 15%. TV sticks are often on weak Wi-Fi (an
-     * extender, ~2 Mbit/s); a high floor makes the phone send more than the link carries, and the excess is lost: measured
-     * on a Fire TV Stick, a 40% floor lost 2-3x more packets than 15% and froze a landscape stream.
+     * Bitrate share kept as a floor: 15%. Receivers are often on weak Wi-Fi (an extender, ~2 Mbit/s); a high floor makes
+     * the phone send more than the link carries, and the excess is lost: measured on a Fire TV Stick, a 40% floor lost
+     * 2-3x more packets than 15% and froze a landscape stream.
      */
-    private val floorShare get() = if (toTv) 0.15 else 0.4
+    private val floorShare = 0.15
 
     /**
-     * Ask the encoder to start near the target bitrate instead of probing up from a low guess. For a TV it starts at half,
-     * so the first second doesn't flood a weak link; the estimate climbs to the full target within seconds on a good one.
+     * Ask the encoder to start at half the target, at most 4 Mbit/s, instead of probing up from a low guess. On a Fire TV
+     * Stick an 8 Mbit/s start flooded its Wi-Fi (1,300 packets lost, picture frozen ~8 s), while a 4 Mbit/s start climbed
+     * to 13.5 Mbit/s within seconds without a loss.
      */
     private fun boostBitrate(sdp: String): String {
         val kbps = quality.bps / 1000
-        val start = if (toTv) kbps / 2 else kbps
+        val start = minOf(kbps / 2, 4000)
         val min = (kbps * floorShare).toInt()
         var out = sdp
         for (m in Regex("a=rtpmap:(\\d+) H264/90000").findAll(sdp)) {

@@ -23,11 +23,11 @@
 
 - **PC → TV mirroring** of the whole screen and system sound, H.264 encoded on the PC's GPU and decoded in hardware on the TV.
 - **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. The sound plays on the PC by default; switch to the phone or both at any time.
-- **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The stream is sized for the TV (a portrait phone is sent at TV height, not full phone height) and kept at a steady frame rate even on a still screen, so small TV sticks stay smooth. The sound plays on the TV by default.
+- **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The stream is kept within what the TV can decode and at a steady frame rate even on a still screen. The sound plays on the TV by default.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
 - **Automatic discovery and 6-digit pairing**: the TV lists PCs and the phone lists PCs and TVs by name; nothing connects without the code.
-- **Quality presets** from 720p30 to 1080p60, plus **Always smooth** to keep the picture responsive on a still screen.
-- **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate).
+- **Quality presets** on the PC and the phone: **Smooth** 720p, **Balanced** 1080p, **Sharp** 1080p rising to 2K when the network allows and both ends can show it (the PC also has **Fast motion**, 1080p60). On a slow network the picture gets softer for a moment instead of stuttering. **Always smooth** keeps the picture responsive on a still screen.
+- **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate), switched from the phone, the PC or the TV remote (OK), and the other switches follow. On the PC the mouse pointer hides over a received picture when it's still.
 - **Liquid-glass interface** on all three apps; the PC app switches to a two-column layout when maximized (**F11** for full screen).
 - **Windows installer** with shortcuts and an uninstaller.
 
