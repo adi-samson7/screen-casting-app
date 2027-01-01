@@ -1,7 +1,7 @@
 {
   "name": "cast-app",
   "productName": "Nav Cast",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Mirror your screen and sound between a PC, a Fire TV and an Android phone over the local network",
   "private": true,
   "license": "MIT",
@@ -10,8 +10,8 @@
     "start": "node server.js",
     "app": "electron .",
     "pack": "electron-packager . NavCast --platform=win32 --arch=x64 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.ico --ignore=\"^/(dist|dist-new|android|release|installer|scripts|docs|README.md|assets/logo|assets/nav-cast-logo)\"",
-    "pack:mac-legacy": "electron-packager . \"Nav Cast\" --platform=darwin --arch=x64 --electron-version=32.3.3 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.icns --app-bundle-id=com.example.cast.pc --app-category-type=public.app-category.utilities --extend-info=assets/mac-info.plist --darwin-dark-mode-support --ignore=\"^/(dist|dist-new|android|release|installer|scripts|docs|README.md|assets/logo|assets/nav-cast-logo|pc-audio.ps1)\" && python scripts/zip-mac-app.py \"dist/Nav Cast-darwin-x64/Nav Cast.app\" release/Nav-Cast-Mac-Intel.zip",
-    "pack:mac-arm64": "electron-packager . \"Nav Cast\" --platform=darwin --arch=arm64 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.icns --app-bundle-id=com.example.cast.pc --app-category-type=public.app-category.utilities --extend-info=assets/mac-info.plist --darwin-dark-mode-support --ignore=\"^/(dist|dist-new|android|release|installer|scripts|docs|README.md|assets/logo|assets/nav-cast-logo|pc-audio.ps1)\" && python scripts/zip-mac-app.py \"dist/Nav Cast-darwin-arm64/Nav Cast.app\" release/Nav-Cast-Mac-AppleSilicon.zip",
+    "pack:mac-legacy": "electron-packager . \"Nav Cast\" --platform=darwin --arch=x64 --electron-version=32.3.3 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.icns --app-bundle-id=com.example.cast.pc --app-category-type=public.app-category.utilities --extend-info=assets/mac-info.plist --darwin-dark-mode-support --ignore=\"^/(dist|dist-new|android|release|installer|scripts|docs|README.md|assets/logo|assets/nav-cast-logo|pc-audio.ps1|cursor-hide.ps1)\" && python scripts/zip-mac-app.py \"dist/Nav Cast-darwin-x64/Nav Cast.app\" release/Nav-Cast-Mac-Intel.zip",
+    "pack:mac-arm64": "electron-packager . \"Nav Cast\" --platform=darwin --arch=arm64 --out=dist --overwrite --asar=false --prune=true --icon=assets/icon.icns --app-bundle-id=com.example.cast.pc --app-category-type=public.app-category.utilities --extend-info=assets/mac-info.plist --darwin-dark-mode-support --ignore=\"^/(dist|dist-new|android|release|installer|scripts|docs|README.md|assets/logo|assets/nav-cast-logo|pc-audio.ps1|cursor-hide.ps1)\" && python scripts/zip-mac-app.py \"dist/Nav Cast-darwin-arm64/Nav Cast.app\" release/Nav-Cast-Mac-AppleSilicon.zip",
     "installer": "electron-builder --win nsis"
   },
   "dependencies": {
@@ -35,6 +35,7 @@
       "public/**",
       "server.js",
       "pc-audio.ps1",
+      "cursor-hide.ps1",
       "package.json",
       "assets/icon.ico"
     ],

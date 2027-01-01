@@ -266,6 +266,10 @@
     <span class="txt">Stream info<small>Resolution, fps and bitrate, here and on the TV. Works while casting.</small></span>
     <input type="checkbox" class="sw" id="showInfo">
   </label>
+  <label class="opt glass" id="pointerOpt">
+    <span class="txt">Hide idle mouse pointer<small>While casting, after 3 s without moving (here and on the TV). Moving the mouse brings it back.</small></span>
+    <input type="checkbox" class="sw" id="hidePointer" checked>
+  </label>
 
   <div class="label">Sound</div>
   <div class="panel glass">
@@ -348,6 +352,7 @@ if (MAC) {
   $('pcNote').textContent = "Mac controls change the Mac's volume.";
   $('audio').checked = false; $('audio').disabled = true;
   $('audioNote').textContent = "Not available on a Mac: macOS can't share its own sound.";
+  $('pointerOpt').hidden = true;                  // Windows only for now
 }
 let ws, pc, stream, casting = false, keep = null;
 
@@ -514,6 +519,18 @@ let tvName = 'Fire TV', tvDecoder = null;
 let tvMuted = false, pcMuted = false, pcAutoMuted = false;
 
 // The "Show stream info" tickbox also shows/hides the info line drawn on the TV.
+// Hide the mouse pointer while it's still (the screen capture always draws it, so it would sit on the TV picture).
+// The local server runs the helper; it puts the pointer back when the cast ends or the app closes.
+function pointerCall(hide) {
+  if (MAC) return;
+  fetch('/api/pc-pointer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hide }) }).catch(() => {});
+}
+try { if (localStorage.getItem('navHidePointer') === '0') $('hidePointer').checked = false; } catch {}
+$('hidePointer').addEventListener('change', () => {
+  if (casting) pointerCall($('hidePointer').checked);
+  try { localStorage.setItem('navHidePointer', $('hidePointer').checked ? '1' : '0'); } catch {}
+});
+
 function sendInfo() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stats-visible', show: $('showInfo').checked })); }
 function sendOutput() {
   if (ws && ws.readyState === 1)
@@ -565,6 +582,7 @@ pcCall().then(drawPc).catch(pcFail);
 drawTv();
 window.addEventListener('beforeunload', () => {
   if (pcAutoMuted) navigator.sendBeacon('/api/pc-audio', new Blob([JSON.stringify({ muted: false })], { type: 'application/json' }));
+  if (casting && !MAC) navigator.sendBeacon('/api/pc-pointer', new Blob([JSON.stringify({ hide: false })], { type: 'application/json' }));
 });
 
 btn.onclick = () => casting ? stop() : start();
@@ -595,6 +613,7 @@ async function start() {
   const found = await joinAnywhere(code);
   if (!stream) { if (found) found.ws.close(); return; }   // stopped meanwhile
   if (!found) { setStatus('Wrong code. Check the code on the TV or on the other computer.'); return cleanup(); }
+  if (found.busy) { setStatus(found.busy); return cleanup(); }     // that screen is showing someone else's cast
   ws = found.ws;
   ws.onclose = () => casting && stop();
   ws.onmessage = (e) => onSignal(JSON.parse(e.data));
@@ -608,7 +627,7 @@ async function joinAnywhere(code) {
   const peers = await fetch('/api/peers').then((r) => r.json()).catch(() => []);
   for (const host of [location.host, ...peers.map((p) => `${p.address}:${p.port}`)]) {
     const found = await tryJoin(host, code);
-    if (found || !stream) return found;           // joined, or stopped meanwhile
+    if (found || !stream) return found;           // joined, busy with another cast, or stopped meanwhile
   }
   return null;
 }
@@ -617,12 +636,15 @@ function tryJoin(host, code) {
     const s = new WebSocket(`ws://${host}`);
     const end = (found) => {
       clearTimeout(timer); s.onopen = s.onmessage = s.onclose = s.onerror = null;
-      if (!found) try { s.close(); } catch {}
+      if (!found || !found.ws) try { s.close(); } catch {}
       resolve(found);
     };
     const timer = setTimeout(() => end(null), 3000);     // a computer that went away
     s.onopen = () => s.send(JSON.stringify({ type: 'join', code }));
-    s.onmessage = (e) => { const m = JSON.parse(e.data); end(m.type === 'joined' ? { ws: s, joined: m } : null); };
+    s.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      end(m.type === 'joined' ? { ws: s, joined: m } : m.busy ? { busy: m.message } : null);
+    };
     s.onclose = s.onerror = () => end(null);
   });
 }
@@ -721,6 +743,7 @@ async function beginPeer() {
   await pc.setLocalDescription(offer);
   ws.send(JSON.stringify({ type: 'offer', offer: pc.localDescription }));
   soundForCastStart(); sendInfo();
+  if ($('hidePointer').checked) pointerCall(true);
   watchEncoder();
   casting = true; document.body.classList.add('casting');   // pauses the background animation
   btn.textContent = 'Stop casting'; btn.className = 'primary stop';
@@ -778,6 +801,7 @@ function stop() {
 }
 
 function cleanup() {
+  if (casting) pointerCall(false);
   casting = false; document.body.classList.remove('casting'); $('tvWho').textContent = 'Fire TV / Bluetooth';
   soundForCastEnd();
   clearInterval(statsTimer); $('enc').textContent = '';

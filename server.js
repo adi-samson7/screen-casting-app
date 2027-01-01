@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const dgram = require('dgram');
-const { execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -61,6 +61,44 @@ function handlePcAudio(req, res) {
     if (Number.isFinite(m.volume)) args.push('-Volume', String(Math.round(Math.max(0, Math.min(100, m.volume)))));
     if (typeof m.muted === 'boolean') args.push('-Mute', m.muted ? '1' : '0');
     pcAudio(args, reply);
+  });
+}
+
+// ---- the mouse pointer while casting (Windows) ----
+// The screen capture draws the pointer itself, even one a video player has hidden, so a still pointer would sit on the TV
+// picture. While a cast runs, cursor-hide.ps1 hides it after 3 s without movement (see that file for how) and shows it on
+// the next move. It stops, putting the user's pointers back, when its stdin closes: when the cast ends, or when Nav Cast
+// exits or crashes.
+let pointerHelper = null;
+function setPointerHiding(on) {
+  if (process.platform !== 'win32') return;
+  if (on && !pointerHelper) {
+    const h = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'cursor-hide.ps1')],
+      { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    h.on('error', () => {}); h.stdin.on('error', () => {});
+    h.on('exit', () => { if (pointerHelper === h) pointerHelper = null; });
+    pointerHelper = h;
+  } else if (!on && pointerHelper) {
+    try { pointerHelper.stdin.end(); } catch {}
+    pointerHelper = null;
+  }
+}
+// In case an earlier run was killed while the pointers were hidden (the helper puts them back itself in every other case)
+function restorePointer() {
+  if (process.platform !== 'win32') return;
+  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'cursor-hide.ps1'), '-Restore'],
+    { timeout: 30000, windowsHide: true }, () => {});
+}
+
+function handlePcPointer(req, res) {
+  const origin = req.headers.origin;
+  if (!isLocal(req) || req.method !== 'POST' || (origin && new URL(origin).host !== req.headers.host)) { res.writeHead(403); return res.end(); }
+  let body = '';
+  req.on('data', (c) => { body += c; if (body.length > 200) req.destroy(); });
+  req.on('end', () => {
+    let m; try { m = JSON.parse(body); } catch { m = {}; }
+    setPointerHiding(m.hide === true);
+    res.writeHead(204); res.end();
   });
 }
 
@@ -172,6 +210,7 @@ function createHttp(peers) {
   return http.createServer((req, res) => {
     const url = req.url.split('?')[0];
     if (url === '/api/pc-audio') return handlePcAudio(req, res);
+    if (url === '/api/pc-pointer') return handlePcPointer(req, res);
     if (url === '/api/peers') {
       if (!isLocal(req)) { res.writeHead(403); return res.end(); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -207,7 +246,20 @@ function attachSignaling(server) {
   };
   const RELAY = ['offer', 'answer', 'candidate', 'bye', 'audio-output', 'audio-state', 'stats-visible'];
 
+  // Drop connections that vanished without closing (Wi-Fi off, a phone asleep): otherwise a dead sender would keep the
+  // receiver busy. Browsers, the phone app and the TV app all answer pings by themselves.
+  const beat = setInterval(() => {
+    for (const c of wss.clients) {
+      if (c.alive === false) { c.terminate(); continue; }
+      c.alive = false;
+      try { c.ping(); } catch {}
+    }
+  }, 15000);
+  server.on('close', () => clearInterval(beat));
+
   wss.on('connection', (ws) => {
+    ws.alive = true;
+    ws.on('pong', () => { ws.alive = true; });
     ws.on('message', (raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'register') {               // receiver (TV)
@@ -221,6 +273,9 @@ function attachSignaling(server) {
       } else if (m.type === 'join') {            // sender (PC)
         const room = rooms.get(String(m.code));
         if (!room) return send(ws, { type: 'error', message: 'Invalid code' });
+        // a running cast is never taken over: the other device must stop it first (either end can)
+        if (room.sender && room.sender !== ws && room.sender.readyState === 1)
+          return send(ws, { type: 'error', busy: true, message: `${room.name} is already showing a cast. Stop that cast first, on either device.` });
         room.sender = ws; ws.code = String(m.code); ws.role = 'sender';
         send(ws, { type: 'joined', name: room.name, decoder: room.decoder });
         send(room.receiver, { type: 'sender-joined' });
@@ -228,13 +283,14 @@ function attachSignaling(server) {
         const room = rooms.get(ws.code);
         if (!room) return;
         send(ws.role === 'sender' ? room.receiver : room.sender, m);
+        if (m.type === 'bye' && (ws.role === 'receiver' || room.sender === ws)) room.sender = null;   // stopped: free for the next device
       }
     });
     ws.on('close', () => {
       const room = rooms.get(ws.code);
       if (!room) return;
       if (ws.role === 'receiver') { send(room.sender, { type: 'bye' }); rooms.delete(ws.code); }
-      else { room.sender = null; send(room.receiver, { type: 'bye' }); }
+      else if (room.sender === ws) { room.sender = null; send(room.receiver, { type: 'bye' }); }   // not an earlier, already stopped sender
     });
   });
   return wss;
@@ -252,7 +308,8 @@ function startServer(port = Number(process.env.PORT) || 3000) {
       });
       server.listen(p, '0.0.0.0', () => {
         const beacon = startBeacon(() => p), listener = listenForPeers(() => p, peers);
-        resolve({ port: p, close: () => { clearInterval(beacon.timer); try { beacon.close(); } catch {} try { listener.close(); } catch {} server.close(); } });
+        restorePointer();
+        resolve({ port: p, close: () => { setPointerHiding(false); clearInterval(beacon.timer); try { beacon.close(); } catch {} try { listener.close(); } catch {} server.close(); } });
       });
     };
     tryListen(port, 9);
