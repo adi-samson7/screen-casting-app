@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- macOS 15+ asks before an app talks to devices on the Wi-Fi; this is the reason it shows -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Nav Cast finds TVs, phones and computers on your Wi-Fi and casts to them.</string>
+</dict>
+</plist>

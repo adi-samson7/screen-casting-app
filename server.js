@@ -5,21 +5,40 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const dgram = require('dgram');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const DISCOVERY_PORT = 41234;           // the Fire TV app listens here for "CASTAPP|<port>"
+const MAC = process.platform === 'darwin';
 
-// Laptop volume/mute (Windows). Only the PC itself may call this, never other devices on the LAN.
+// This computer's volume/mute (Windows: pc-audio.ps1, macOS: AppleScript). Only the computer itself may call this,
+// never other devices on the LAN.
 function pcAudio(args, cb) {
+  if (MAC) return macAudio(args, cb);
   execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'pc-audio.ps1'), ...args],
     { timeout: 15000, windowsHide: true }, (err, out) => {
       if (err) return cb(err);
       const [volume, muted] = out.trim().split(',').map(Number);
       cb(null, { volume, muted: !!muted });
     });
+}
+
+// macOS: the system output volume (0-100) and mute, through AppleScript. args are the Windows script's: -Volume N, -Mute 0|1.
+function macAudio(args, cb) {
+  const vol = args.indexOf('-Volume'), mute = args.indexOf('-Mute');
+  const lines = [];
+  if (vol >= 0) lines.push(`set volume output volume ${Number(args[vol + 1])}`);
+  if (mute >= 0) lines.push(`set volume ${args[mute + 1] === '1' ? 'with' : 'without'} output muted`);
+  lines.push('set s to get volume settings', 'return ((output volume of s) as text) & "," & ((output muted of s) as text)');
+  execFile('osascript', lines.flatMap((l) => ['-e', l]), { timeout: 10000 }, (err, out) => {
+    if (err) return cb(err);
+    const [v, m] = out.trim().split(',');
+    // "missing value": the output (e.g. an HDMI screen) has no volume of its own
+    if (!Number.isFinite(Number(v)) || v === '') return cb(new Error('this sound output has no volume control'));
+    cb(null, { volume: Number(v), muted: m === 'true' });
+  });
 }
 
 function isLocal(req) {
@@ -54,7 +73,8 @@ function lanAddresses() {
 
 // ---- which address is "the Wi-Fi"? ----
 // Virtual adapters (VMware, VirtualBox, Hyper-V/WSL, Docker, VPNs) get addresses too, but no other device can reach them.
-const VIRTUAL_NAME = /vmware|virtualbox|vbox|vethernet|hyper-v|wsl|docker|loopback|bluetooth|tailscale|zerotier|hamachi|vpn|npcap|tap-|tun\d/i;
+// macOS: utun (VPN, iCloud Private Relay), awdl/llw (AirDrop), bridge/vmnet (VMs, Internet Sharing), anpi, ap (hotspot).
+const VIRTUAL_NAME = /vmware|virtualbox|vbox|vethernet|hyper-v|wsl|docker|loopback|bluetooth|tailscale|zerotier|hamachi|vpn|npcap|tap-|tun\d|^utun|^awdl|^llw|^bridge|^vmnet|^anpi|^ap\d|^gif|^stf|^ppp/i;
 const VIRTUAL_MAC = /^(00:50:56|00:0c:29|00:05:69|08:00:27|0a:00:27|00:15:5d)/i;
 
 // The address this PC uses to reach its router/internet. A UDP "connect" only asks the OS which route it would use: nothing is sent.
@@ -68,14 +88,28 @@ function primaryAddress() {
   });
 }
 
+// macOS names its adapters en0, en1, ...: ask which is the Wi-Fi ("Hardware Port: Wi-Fi / Device: en0"). Read once.
+let macPorts;
+function macPortName(dev) {
+  if (macPorts === undefined) {
+    macPorts = {};
+    try {
+      const out = execFileSync('networksetup', ['-listallhardwareports'], { timeout: 3000 }).toString();
+      for (const m of out.matchAll(/Hardware Port: (.+)\r?\nDevice: (\S+)/g)) macPorts[m[2]] = m[1].trim();
+    } catch {}
+  }
+  return macPorts[dev];
+}
+
 // Every address with a label, the recommended one first, virtual adapters last.
 async function describeAddresses() {
   const primary = await primaryAddress();
   const out = [];
-  for (const [name, list] of Object.entries(os.networkInterfaces()))
+  for (const [dev, list] of Object.entries(os.networkInterfaces()))
     for (const i of list) {
       if (i.family !== 'IPv4' || i.internal) continue;
-      const virtual = VIRTUAL_NAME.test(name) || VIRTUAL_MAC.test(i.mac || '');
+      const name = (MAC && macPortName(dev)) || dev;
+      const virtual = VIRTUAL_NAME.test(dev) || VIRTUAL_MAC.test(i.mac || '');
       const kind = virtual ? 'Virtual adapter' : /wi-?fi|wlan|wireless/i.test(name) ? 'Wi-Fi' : /ethernet|^eth|^en\d|lan/i.test(name) ? 'Ethernet' : 'Network';
       out.push({ address: i.address, name, kind, virtual, recommended: false });
     }
@@ -93,8 +127,13 @@ function broadcastAddr(ip, mask) {
 }
 
 // Name shown on the TV's device list. Override with the CAST_NAME environment variable.
+// macOS: the name from Sharing settings ("Aditya's MacBook Air"), not the host name ("Adityas-MacBook-Air.local").
+let macName;
 function deviceName() {
-  return String(process.env.CAST_NAME || os.hostname() || 'PC').replace(/[|\r\n]/g, ' ').slice(0, 40);
+  if (MAC && macName === undefined) {
+    try { macName = execFileSync('scutil', ['--get', 'ComputerName'], { timeout: 2000 }).toString().trim(); } catch { macName = ''; }
+  }
+  return String(process.env.CAST_NAME || macName || os.hostname() || 'PC').replace(/[|\r\n]/g, ' ').slice(0, 40);
 }
 
 function startBeacon(getPort) {
@@ -112,10 +151,32 @@ function startBeacon(getPort) {
   return sock;
 }
 
-function createHttp() {
+// Other Nav Cast computers on the network, from their beacons: a code typed in the Cast tab can be one shown by another
+// computer's Receive tab (Mac -> PC, PC -> Mac). One entry per computer ("name|port" -> { address, port, name, seen }):
+// a computer beacons from each of its adapters, so it can arrive from several addresses.
+function listenForPeers(getPort, peers) {
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  sock.on('error', () => {});
+  sock.on('message', (buf, from) => {
+    const [tag, port, ...name] = buf.toString().split('|');
+    if (tag !== 'CASTAPP' || !(Number(port) > 0)) return;
+    if (Number(port) === getPort() && lanAddresses().some((i) => i.address === from.address)) return;   // our own beacon
+    peers.set(`${name.join(' ')}|${port}`, { address: from.address, port: Number(port), name: name.join(' '), seen: Date.now() });
+  });
+  sock.bind(DISCOVERY_PORT);
+  return sock;
+}
+const livePeers = (peers) => [...peers.values()].filter((p) => Date.now() - p.seen < 7000);
+
+function createHttp(peers) {
   return http.createServer((req, res) => {
     const url = req.url.split('?')[0];
     if (url === '/api/pc-audio') return handlePcAudio(req, res);
+    if (url === '/api/peers') {
+      if (!isLocal(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(livePeers(peers)));
+    }
     if (url === '/api/info') {
       const port = res.socket.localPort;
       return describeAddresses().then((details) => {
@@ -183,14 +244,15 @@ function attachSignaling(server) {
 function startServer(port = Number(process.env.PORT) || 3000) {
   return new Promise((resolve, reject) => {
     const tryListen = (p, left) => {
-      const server = createHttp();
+      const peers = new Map();
+      const server = createHttp(peers);
       attachSignaling(server);
       server.once('error', (e) => {
         if (e.code === 'EADDRINUSE' && left > 0) tryListen(p + 1, left - 1); else reject(e);
       });
       server.listen(p, '0.0.0.0', () => {
-        const beacon = startBeacon(() => p);
-        resolve({ port: p, close: () => { clearInterval(beacon.timer); try { beacon.close(); } catch {} server.close(); } });
+        const beacon = startBeacon(() => p), listener = listenForPeers(() => p, peers);
+        resolve({ port: p, close: () => { clearInterval(beacon.timer); try { beacon.close(); } catch {} try { listener.close(); } catch {} server.close(); } });
       });
     };
     tryListen(port, 9);

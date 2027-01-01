@@ -22,6 +22,8 @@
 ## Features
 
 - **PC → TV mirroring** of the whole screen and system sound, H.264 encoded on the PC's GPU and decoded in hardware on the TV.
+- **Mac app** (Intel Macs on macOS 10.15 Catalina and newer; an Apple Silicon build is prepared): the same app as on Windows, casting to TVs and computers and receiving from phones. A Mac shares its picture but not its sound.
+- **Computer → computer mirroring**: Windows PC ↔ Mac ↔ Windows PC. Enter the code from the other computer's **Receive** tab in the **Cast** tab; the app finds that computer on the network.
 - **Phone → PC mirroring** of the phone's screen and sound, shown in the PC app's **Receive** tab. The sound plays on the PC by default; switch to the phone or both at any time.
 - **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The stream is kept within what the TV can decode and at a steady frame rate even on a still screen. The sound plays on the TV by default.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
@@ -29,26 +31,27 @@
 - **Quality presets** on the PC and the phone: **Smooth** 720p, **Balanced** 1080p, **Sharp** 1080p rising to 2K when the network allows and both ends can show it (the PC also has **Fast motion**, 1080p60). On a slow network the picture gets softer for a moment instead of stuttering. **Always smooth** keeps the picture responsive on a still screen.
 - **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate), switched from the phone, the PC or the TV remote (OK), and the other switches follow. On the PC the mouse pointer hides over a received picture when it's still.
 - **Liquid-glass interface** on all three apps; the PC app switches to a two-column layout when maximized (**F11** for full screen).
-- **Windows installer** with shortcuts and an uninstaller.
+- **Windows installer** with shortcuts and an uninstaller; a zipped app for the Mac.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  A["PC app<br/>screen + sound capture,<br/>H.264 / Opus encoding"] -- "WebRTC over Wi-Fi" --> B["TV app<br/>hardware decoding"]
+  A["PC / Mac app<br/>screen + sound capture,<br/>H.264 / Opus encoding"] -- "WebRTC over Wi-Fi" --> B["TV app<br/>hardware decoding"]
+  A -- "WebRTC over Wi-Fi" --> A
   C["Phone app<br/>screen + sound capture"] -- "WebRTC over Wi-Fi" --> A
   C -- "WebRTC over Wi-Fi" --> B
 ```
 
-A small server inside the PC app (or, for phone → TV, inside the TV app) only **pairs** devices with the 6-digit code and announces them on the network.
+A small server inside the PC / Mac app (or, for phone → TV, inside the TV app) only **pairs** devices with the 6-digit code and announces them on the network.
 Video and sound travel **directly** between devices over your Wi-Fi, never through a server or the internet.
 
 ## Requirements
 
-| | PC | TV | Phone |
+| | PC / Mac | TV | Phone |
 |---|---|---|---|
-| **Device** | Windows 10 / 11 | Fire TV (any model) or Android TV / Google TV (Android 5.1+) | Android 7+ (Android 10+ for sound) |
-| **To build** | [Node.js](https://nodejs.org) LTS | [Android Studio](https://developer.android.com/studio) | Android Studio |
+| **Device** | Windows 10 / 11, or an Intel Mac with macOS 10.15+ | Fire TV (any model) or Android TV / Google TV (Android 5.1+) | Android 7+ (Android 10+ for sound) |
+| **To build** | [Node.js](https://nodejs.org) LTS, Python 3 for the Mac zip | [Android Studio](https://developer.android.com/studio) | Android Studio |
 
 All devices must be on the same Wi-Fi. This repository holds source code only; build the `.exe` and `.apk` files with the steps below.
 
@@ -64,7 +67,13 @@ npm run app          # run from source
 npm run installer    # or build the setup wizard: installer\Nav-Cast-Setup-<version>.exe
 ```
 
-`npm run pack` builds a portable version in `dist\NavCast-win32-x64\`. On first start, allow the app through Windows Firewall on **private networks**. The installer is not code-signed, so Windows may ask you to confirm (**More info → Run anyway**).
+`npm run pack` builds a portable version in `dist\NavCast-win32-x64\`.
+
+**Mac app.** `npm run pack:mac-legacy` builds the Intel app (`release\Nav-Cast-Mac-Intel.zip`, Electron 32: the last version that runs on macOS 10.15). `npm run pack:mac-arm64` builds the Apple Silicon one (`release\Nav-Cast-Mac-AppleSilicon.zip`, current Electron). Both build on Windows. The app is not signed by Apple, so on the Mac:
+
+1. Unzip it and drag **Nav Cast** into **Applications**.
+2. In **Terminal**, once: `xattr -cr "/Applications/Nav Cast.app" && codesign --force --deep --sign - "/Applications/Nav Cast.app"` (removes the download block and signs the app for this Mac; Apple Silicon Macs need the signing to run it at all).
+3. Open Nav Cast. On the first cast, allow it in **System Preferences → Security & Privacy → Privacy → Screen Recording**, then quit (Cmd+Q) and open it again. On first start, allow the app through Windows Firewall on **private networks**. The installer is not code-signed, so Windows may ask you to confirm (**More info → Run anyway**).
 
 ### 2. TV app
 
@@ -101,7 +110,11 @@ Copy the APK to the phone, open it and allow **Install unknown apps**.
 
 **PC → TV**
 1. On the TV, open Nav Cast and pick your PC. The TV shows a 6-digit code.
-2. In the PC app's **TV App** tab, enter the code, choose a quality and press **Start casting**.
+2. In the PC app's **Cast** tab, enter the code, choose a quality and press **Start casting**. The Mac app works the same way.
+
+**PC ↔ Mac** (either way)
+1. On the computer that should show the picture, open the **Receive** tab. It shows a 6-digit code.
+2. On the other computer, enter that code in the **Cast** tab and press **Start casting**.
 
 **Phone → PC**
 1. In the PC app, open the **Receive** tab. It shows a 6-digit code.
@@ -113,13 +126,14 @@ Copy the APK to the phone, open it and allow **Install unknown apps**.
 2. On the phone, open Nav Cast, pick the TV, enter the code and press **Start casting**.
 3. Stop from the phone, its notification, or with **Back** on the TV remote.
 
-**Browser mode:** in the **Browser mode** tab, copy the recommended address, open it in a browser on the other device, then enter the code it shows in the **TV App** tab.
+**Browser mode:** in the **Browser mode** tab, copy the recommended address, open it in a browser on the other device, then enter the code it shows in the **Cast** tab.
 
 ## Project structure
 
 ```
-electron/main.js     PC app shell: window, GPU flags, screen and sound capture
-server.js            Web server, WebSocket signaling, discovery beacon
+electron/main.js     PC / Mac app shell: window, GPU flags, screen and sound capture
+server.js            Web server, WebSocket signaling, discovery beacon, finding other Nav Cast computers
+scripts/             Zips the Mac app on Windows (keeps its links and executable flags)
 public/              PC interface (sender.html) and browser receiver (receiver.html)
 android/core/        Shared Android code: glass UI, PC discovery, WebRTC helpers
 android/tv/          TV receiver app
@@ -132,7 +146,9 @@ android/phone/       Phone sender app
 
 | Problem | Fix |
 |---|---|
-| TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks; or use **Connect by address** on the TV. |
+| TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks (on a Mac: **System Preferences → Security & Privacy → Firewall**); or use **Connect by address** on the TV. |
+| Mac casts a black screen or only the desktop background | Allow Nav Cast under **Screen Recording** (see the Mac steps above), then quit and reopen it. |
+| "Nav Cast is damaged and can't be opened" on the Mac | Run the Terminal command from the Mac steps above. |
 | `adb` can't connect | Check ADB debugging is on and the TV's IP is current; accept the prompt on the TV. |
 | Choppy picture | Choose **Smooth** quality and use 5 GHz Wi-Fi if possible. A Wi-Fi extender between the router and the TV cuts the speed a lot: connect the TV (or the phone) to the main router if you can. |
 | No sound from some phone apps | Streaming apps and some games block sound capture on Android. |
@@ -142,6 +158,7 @@ android/phone/       Phone sender app
 
 - Built for a **trusted home network**: the pairing code is not strong authentication and signaling is not encrypted.
 - One sender to one receiver at a time; primary PC screen only; phone sound is mono.
+- A Mac can't share its own sound (macOS has no way to capture it without extra software). To cast a Mac to an Apple TV or AirPlay TV, use macOS's own **Screen Mirroring** (AirPlay).
 - DRM-protected video (Netflix and similar) appears black.
 - The installer and APKs are not code-signed.
 

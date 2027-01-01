@@ -191,7 +191,7 @@
 
     section:not([hidden]).split { display: grid; column-gap: 40px; align-items: start; }
 
-    /* TV App: code + quality + Start on the left, settings + sound on the right */
+    /* Cast: code + quality + Start on the left, settings + sound on the right */
     .split-app { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "main set" "go set"; }
     .a-main { grid-area: main; } .a-go { grid-area: go; } .a-set { grid-area: set; }
     .a-set { margin-top: 30px; padding: 6px 22px 22px; border-radius: 32px; background: rgba(255,255,255,.035);
@@ -226,7 +226,7 @@
   </div>
   <div class="tabs glass" role="tablist">
     <span class="tab-ind" id="tabInd"></span>
-    <button class="tab on" id="tabBtnApp" role="tab">TV App</button>
+    <button class="tab on" id="tabBtnApp" role="tab">Cast</button>
     <button class="tab" id="tabBtnReceive" role="tab">Receive</button>
     <button class="tab" id="tabBtnBrowser" role="tab">Browser mode</button>
   </div>
@@ -236,6 +236,7 @@
  <div class="a-main">
   <div class="hero">Cast to TV</div>
   <p id="intro">Open Nav Cast on your Fire TV, choose this PC, then enter the 6-digit code shown on the TV.</p>
+  <p class="note" id="introPc">To cast to another computer, enter the code shown in its Nav Cast <b>Receive</b> tab.</p>
   <div class="codebox glass"><input id="code" inputmode="numeric" maxlength="6" placeholder="------" autocomplete="off" autofocus></div>
 
   <div class="label">Quality</div>
@@ -252,7 +253,7 @@
  <div class="a-set">
   <div class="label set-title">Settings</div>
   <label class="opt glass">
-    <span class="txt">Share sound<small>In a browser, tick “Share system audio” in the picker</small></span>
+    <span class="txt">Share sound<small id="audioNote">In a browser, tick “Share system audio” in the picker</small></span>
     <input type="checkbox" class="sw" id="audio" checked>
   </label>
   <label class="opt glass" title="A still screen normally drops the stream to ~1 fps, so the picture is slow to wake up when something moves. This keeps the full frame rate going (it costs very little network, a bit of CPU/GPU).">
@@ -267,7 +268,7 @@
   <div class="label">Sound</div>
   <div class="panel glass">
     <div class="row">
-      <span class="who">Fire TV / Bluetooth</span>
+      <span class="who" id="tvWho">Fire TV / Bluetooth</span>
       <button class="mute" id="tvMute" title="Mute / unmute Fire TV">🔊</button>
       <input type="range" id="tvVol" min="0" max="100" value="100">
       <span class="pct" id="tvPct">100%</span>
@@ -292,8 +293,8 @@
 
 <section id="tab-receive" class="split split-rx" hidden>
  <div class="r-main">
-  <div class="hero">Receive from phone</div>
-  <p>Show a <b>phone's screen</b> on this PC. On the phone open <b>Nav Cast</b>, choose this PC and enter the code below.</p>
+  <div class="hero">Receive</div>
+  <p>Show a <b>phone's</b> or another <b>computer's</b> screen on this PC. On the phone open <b>Nav Cast</b>, choose this PC and enter the code below. On a computer, enter it in Nav Cast's <b>Cast</b> tab.</p>
   <div class="rxbox"><iframe id="rxFrame" title="Receiver" allow="fullscreen; autoplay"></iframe></div>
  </div>
  <div class="r-side">
@@ -316,14 +317,14 @@
   <ol class="steps">
     <li><b>Copy the recommended address from <span class="narrow-only">below</span><span class="wide-only">the right</span></b> and open it in a browser on the other device.</li>
     <li>The page shows a <b>6-digit code</b>.</li>
-    <li>Come back to the <b>TV App</b> tab, enter that code and press <b>Start casting</b>.</li>
+    <li>Come back to the <b>Cast</b> tab, enter that code and press <b>Start casting</b>.</li>
   </ol>
  </div>
  <div class="b-side">
   <div class="label set-title">Addresses</div>
   <div id="addrList"></div>
   <div class="note" id="addrNote">If the page doesn't open, allow Nav Cast through the Windows firewall on private networks.</div>
-  <button class="link" id="goApp">← Back to the TV App tab</button>
+  <button class="link" id="goApp">← Back to the Cast tab</button>
  </div>
 </section>
 </div>
@@ -331,6 +332,17 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const btn = $('btn'), statusEl = $('status'), codeEl = $('code');
+
+// The same page runs in the Mac app: say "Mac" instead of "PC", and a Mac can't share its own sound (macOS has no way to
+// capture it without extra software).
+const MAC = /Mac/.test(navigator.platform);
+if (MAC) {
+  for (const el of document.querySelectorAll('#intro, #tab-receive p, #tab-receive .note, #tab-browser p, #pcChip, .who, #pcNote, #addrNote'))
+    el.innerHTML = el.innerHTML.replace(/\bPC\b/g, 'Mac').replace('the Windows firewall on private networks', 'the Mac firewall (System Preferences > Security &amp; Privacy > Firewall)');
+  $('pcNote').textContent = "Mac controls change the Mac's volume.";
+  $('audio').checked = false; $('audio').disabled = true;
+  $('audioNote').textContent = "Not available on a Mac: macOS can't share its own sound.";
+}
 let ws, pc, stream, casting = false, keep = null;
 
 // ---- tabs ----
@@ -544,8 +556,9 @@ btn.onclick = () => casting ? stop() : start();
 codeEl.addEventListener('keydown', (e) => e.key === 'Enter' && start());
 
 async function start() {
+  if (stream) return;                              // already capturing / connecting
   const code = codeEl.value.trim();
-  if (code.length !== 6) return setStatus('Enter the 6-digit code from the TV.');
+  if (code.length !== 6) return setStatus('Enter the 6-digit code from the TV or the other computer.');
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: Q().fps, max: Q().fps }, width: { ideal: Q().w, max: Q().w }, height: { ideal: Q().h, max: Q().h } },
@@ -564,26 +577,59 @@ async function start() {
   keep = $('smooth').checked && Q().fps <= 30 ? startKeepAlive(stream.getVideoTracks()[0], Q().fps) : null;
   setStatus('Connecting…');
 
-  ws = new WebSocket(`ws://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'join', code }));
+  const found = await joinAnywhere(code);
+  if (!stream) { if (found) found.ws.close(); return; }   // stopped meanwhile
+  if (!found) { setStatus('Wrong code. Check the code on the TV or on the other computer.'); return cleanup(); }
+  ws = found.ws;
   ws.onclose = () => casting && stop();
-  ws.onmessage = async (e) => {
-    const m = JSON.parse(e.data);
-    if (m.type === 'error') { setStatus(m.message); cleanup(); }
-    else if (m.type === 'joined') { tvName = m.name || 'Fire TV'; tvDecoder = m.decoder || null; await beginPeer(); }
-    else if (m.type === 'stats-visible') {    // switched on the TV (OK on the remote): this switch follows
-      $('showInfo').checked = !!m.show; applyInfo(); try { localStorage.setItem('navInfo', m.show ? '1' : '0'); } catch {}
-    }
-    else if (m.type === 'answer') await pc.setRemoteDescription({ type: m.answer.type, sdp: boostBitrate(m.answer.sdp) });
-    else if (m.type === 'candidate' && pc) { try { await pc.addIceCandidate(m.candidate); } catch {} }
-    else if (m.type === 'audio-state') {
-      const mine = stream ? stream.getAudioTracks().length : 0;
-      $('diag').innerHTML = `PC captured audio tracks: <b>${mine}</b><br>` +
-        `TV: tracks <b>${m.audioTracks}</b> (live: ${m.trackLive}), volume <b>${m.volume}%</b>, ` +
-        `${m.unlocked ? 'unlocked' : '<b>locked – press a remote button</b>'}, ${m.muted ? 'muted' : 'unmuted'}`;
-    }
-    else if (m.type === 'bye') { setStatus('TV disconnected.'); cleanup(); }
-  };
+  ws.onmessage = (e) => onSignal(JSON.parse(e.data));
+  await onSignal(found.joined);
+}
+
+// The code can be one shown by a TV paired with this computer, or by another computer's Receive tab (Mac -> PC, PC -> Mac).
+// Ask this computer's server first, then the other Nav Cast computers on the network, one at a time: the one that knows the
+// code wins. One at a time, because a second "join" in the same room would replace (and, closed, end) the first.
+async function joinAnywhere(code) {
+  const peers = await fetch('/api/peers').then((r) => r.json()).catch(() => []);
+  for (const host of [location.host, ...peers.map((p) => `${p.address}:${p.port}`)]) {
+    const found = await tryJoin(host, code);
+    if (found || !stream) return found;           // joined, or stopped meanwhile
+  }
+  return null;
+}
+function tryJoin(host, code) {
+  return new Promise((resolve) => {
+    const s = new WebSocket(`ws://${host}`);
+    const end = (found) => {
+      clearTimeout(timer); s.onopen = s.onmessage = s.onclose = s.onerror = null;
+      if (!found) try { s.close(); } catch {}
+      resolve(found);
+    };
+    const timer = setTimeout(() => end(null), 3000);     // a computer that went away
+    s.onopen = () => s.send(JSON.stringify({ type: 'join', code }));
+    s.onmessage = (e) => { const m = JSON.parse(e.data); end(m.type === 'joined' ? { ws: s, joined: m } : null); };
+    s.onclose = s.onerror = () => end(null);
+  });
+}
+
+async function onSignal(m) {
+  if (m.type === 'error') { setStatus(m.message); cleanup(); }
+  else if (m.type === 'joined') {
+    tvName = m.name || 'Fire TV'; tvDecoder = m.decoder || null; $('tvWho').textContent = tvName;
+    await beginPeer();
+  }
+  else if (m.type === 'stats-visible') {    // switched on the TV (OK on the remote): this switch follows
+    $('showInfo').checked = !!m.show; applyInfo(); try { localStorage.setItem('navInfo', m.show ? '1' : '0'); } catch {}
+  }
+  else if (m.type === 'answer') await pc.setRemoteDescription({ type: m.answer.type, sdp: boostBitrate(m.answer.sdp) });
+  else if (m.type === 'candidate' && pc) { try { await pc.addIceCandidate(m.candidate); } catch {} }
+  else if (m.type === 'audio-state') {
+    const mine = stream ? stream.getAudioTracks().length : 0;
+    $('diag').innerHTML = `PC captured audio tracks: <b>${mine}</b><br>` +
+      `TV: tracks <b>${m.audioTracks}</b> (live: ${m.trackLive}), volume <b>${m.volume}%</b>, ` +
+      `${m.unlocked ? 'unlocked' : '<b>locked – press a remote button</b>'}, ${m.muted ? 'muted' : 'unmuted'}`;
+  }
+  else if (m.type === 'bye') { setStatus(`${tvName} disconnected.`); cleanup(); }
 }
 
 // Opus defaults to ~32 kbps and effectively mono. Ask for stereo at high bitrate (music quality).
@@ -717,7 +763,7 @@ function stop() {
 }
 
 function cleanup() {
-  casting = false; document.body.classList.remove('casting');
+  casting = false; document.body.classList.remove('casting'); $('tvWho').textContent = 'Fire TV / Bluetooth';
   soundForCastEnd();
   clearInterval(statsTimer); $('enc').textContent = '';
   if (keep) { keep.stop(); keep = null; }

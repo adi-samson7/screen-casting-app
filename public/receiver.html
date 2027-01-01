@@ -34,7 +34,8 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const embedded = params.has('embed');          // inside the PC app's Receive tab (phone -> PC)
 const myName = params.get('name');              // shown to the sender as "Casting to <name>"
-if (embedded) $('hint').innerHTML = 'On your phone open <b>Nav Cast</b>,<br>choose this PC and enter the code';
+const MAC = /Mac/.test(navigator.platform);
+if (embedded) $('hint').innerHTML = `Open <b>Nav Cast</b> on your phone (choose this ${MAC ? 'Mac' : 'PC'})<br>or on another computer, and enter the code`;
 const soundBtn = $('soundBtn');
 const video = $('v'), idle = $('idle'), codeEl = $('code'), statusEl = $('status');
 $('hint2').textContent = location.host;
@@ -135,7 +136,7 @@ setInterval(reportAudio, 2000);
 
 function showAudioBadge() {
   if (!video.srcObject) return;
-  const who = embedded ? 'PC' : 'Fire TV';
+  const who = embedded ? (MAC ? 'Mac' : 'PC') : 'Fire TV';
   statusEl.textContent = tvMuted ? `${who} muted` : unlocked ? `${who} volume ${Math.round(tvVolume * 100)}%` : (embedded ? 'Click for sound' : 'Press any remote button for sound');
   clearTimeout(showAudioBadge.t);
   showAudioBadge.t = setTimeout(() => { statusEl.textContent = ''; }, 4000);
