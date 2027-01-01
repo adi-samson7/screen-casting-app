@@ -28,8 +28,8 @@
 - **Phone → TV mirroring** straight to the TV app, no PC needed: the TV pairs with the phone itself. The stream is kept within what the TV can decode and at a steady frame rate even on a still screen. The sound plays on the TV by default.
 - **Browser mode**: cast to any device with a web browser (another PC, a tablet), no app needed.
 - **Automatic discovery and 6-digit pairing**: the TV lists PCs and the phone lists PCs and TVs by name; nothing connects without the code.
-- **Quality presets** on the PC and the phone: **Smooth** 720p, **Balanced** 1080p, **Sharp** 1080p rising to 2K when the network allows and both ends can show it (the PC also has **Fast motion**, 1080p60). On a slow network the picture gets softer for a moment instead of stuttering. **Always smooth** keeps the picture responsive on a still screen.
-- **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate), switched from the phone, the PC or the TV remote (OK), and the other switches follow. On the PC the mouse pointer hides over a received picture when it's still.
+- **Quality presets** on the PC and the phone: **Smooth** 720p, **Balanced** 1080p, **Sharp** 1080p rising to 2K when the network allows and both ends can show it (the PC also has **Fast motion**, 1080p60). On a slow network the picture gets softer for a moment instead of stuttering, and after a short Wi-Fi stall it is back to full quality within seconds. **Always smooth** keeps the picture responsive on a still screen.
+- **Sound control** for the TV (and its Bluetooth speaker) and the PC, each switched on its own so both can play. When casting to a TV, the sound plays on the TV only by default. Optional **live stream info** (resolution, fps, bitrate), switched from the phone, the PC or the TV remote (OK), and the other switches follow. On the PC the mouse pointer hides over a received picture when it's still, and **Smooth playback** in the Receive tab plays about a second behind so short Wi-Fi pauses don't freeze videos.
 - **Liquid-glass interface** on all three apps; the PC app switches to a two-column layout when maximized (**F11** for full screen).
 - **Windows installer** with shortcuts and an uninstaller; a zipped app for the Mac.
 
@@ -67,13 +67,13 @@ npm run app          # run from source
 npm run installer    # or build the setup wizard: installer\Nav-Cast-Setup-<version>.exe
 ```
 
-`npm run pack` builds a portable version in `dist\NavCast-win32-x64\`.
+`npm run pack` builds a portable version in `dist\NavCast-win32-x64\`. The installer asks for administrator permission and lets Nav Cast through Windows Firewall on **private** (home) networks; if your Wi-Fi is marked **Public**, set it to **Private** (**Settings → Network & Internet → Wi-Fi →** your network). The portable version asks on first start instead: allow it on private networks. The installer is not code-signed, so Windows may ask you to confirm (**More info → Run anyway**).
 
 **Mac app.** `npm run pack:mac-legacy` builds the Intel app (`release\Nav-Cast-Mac-Intel.zip`, Electron 32: the last version that runs on macOS 10.15). `npm run pack:mac-arm64` builds the Apple Silicon one (`release\Nav-Cast-Mac-AppleSilicon.zip`, current Electron). Both build on Windows. The app is not signed by Apple, so on the Mac:
 
 1. Unzip it and drag **Nav Cast** into **Applications**.
 2. In **Terminal**, once: `xattr -cr "/Applications/Nav Cast.app" && codesign --force --deep --sign - "/Applications/Nav Cast.app"` (removes the download block and signs the app for this Mac; Apple Silicon Macs need the signing to run it at all).
-3. Open Nav Cast. On the first cast, allow it in **System Preferences → Security & Privacy → Privacy → Screen Recording**, then quit (Cmd+Q) and open it again. On first start, allow the app through Windows Firewall on **private networks**. The installer is not code-signed, so Windows may ask you to confirm (**More info → Run anyway**).
+3. Open Nav Cast. On the first cast, allow it in **System Preferences → Security & Privacy → Privacy → Screen Recording**, then quit (Cmd+Q) and open it again.
 
 ### 2. TV app
 
@@ -146,9 +146,10 @@ android/phone/       Phone sender app
 
 | Problem | Fix |
 |---|---|
-| TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); allow the app in Windows Firewall on private networks (on a Mac: **System Preferences → Security & Privacy → Firewall**); or use **Connect by address** on the TV. |
+| TV or phone can't find the PC or TV | Same Wi-Fi on both (guest networks often block devices); Wi-Fi marked **Private** on Windows, and Nav Cast allowed in Windows Firewall (the installer adds this; on a Mac: **System Preferences → Security & Privacy → Firewall**); or use **Connect by address** on the TV. |
 | Mac casts a black screen or only the desktop background | Allow Nav Cast under **Screen Recording** (see the Mac steps above), then quit and reopen it. |
 | "Nav Cast is damaged and can't be opened" on the Mac | Run the Terminal command from the Mac steps above. |
+| The picture on a Mac freezes for a second every few minutes | macOS pauses its Wi-Fi for background scans (measured: about 1 s every 2 minutes). Turn on **Smooth playback** in the Receive tab; turning off Location Services while casting may also help. |
 | `adb` can't connect | Check ADB debugging is on and the TV's IP is current; accept the prompt on the TV. |
 | Choppy picture | Choose **Smooth** quality and use 5 GHz Wi-Fi if possible. A Wi-Fi extender between the router and the TV cuts the speed a lot: connect the TV (or the phone) to the main router if you can. |
 | No sound from some phone apps | Streaming apps and some games block sound capture on Android. |

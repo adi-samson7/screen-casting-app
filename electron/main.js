@@ -25,6 +25,10 @@ if (!MAC) {
 // WebRtcHideLocalIpsWithMdns: the Receive tab has no camera/screen permission, so Chromium would hide its address behind a
 // "xxxx.local" name that Android cannot resolve. Switching that off lets a phone connect straight to this PC.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,WebRtcHideLocalIpsWithMdns');
+// WebRTC's rapid recovery: after a short network stall (an older Mac's Wi-Fi goes quiet for ~1 s every 2 minutes) it probes
+// the previous rate and jumps back, instead of climbing slowly from the minimum. Measured casting to that Mac: back to the
+// full 6 Mbit/s in 3 s instead of 23-25 s, and 10 s below 1080p in 5 minutes instead of 50.
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-BweRapidRecoveryExperiment/Enabled/');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');

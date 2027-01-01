@@ -91,8 +91,7 @@ async function handleOffer(m) {
   pc = new RTCPeerConnection({ iceServers: [] });   // LAN only; add a STUN server here for remote use
   pc.onicecandidate = (e) => e.candidate && ws.send(JSON.stringify({ type: 'candidate', candidate: e.candidate }));
   pc.ontrack = (e) => {
-    try { e.receiver.jitterBufferTarget = 100; } catch {}   // keep the TV-side buffer small (less delay)
-    try { e.receiver.playoutDelayHint = 0.1; } catch {}
+    applyBuffer(e.receiver);
     // A stream with video AND sound fires this handler once per track. Attach the stream only once: re-attaching reloads the
     // element and interrupts the first play(), which used to be mistaken for "autoplay blocked" and left the sound muted.
     if (video.srcObject !== e.streams[0]) {
@@ -116,6 +115,15 @@ async function handleOffer(m) {
   answer.sdp = answer.sdp.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/, '$1;stereo=1;sprop-stereo=1');
   await pc.setLocalDescription(answer);
   ws.send(JSON.stringify({ type: 'answer', answer: pc.localDescription }));
+}
+
+// How far behind the picture plays: 0.1 s (little delay), or 1 s with Smooth playback (set by the PC app's Receive tab),
+// which rides out short Wi-Fi pauses instead of freezing. Sound follows the picture (WebRTC keeps them in sync).
+let smoothPlay = false;
+function applyBuffer(r) {
+  const ms = smoothPlay ? 1000 : 100;
+  try { r.jitterBufferTarget = ms; } catch {}
+  try { r.playoutDelayHint = ms / 1000; } catch {}
 }
 
 function resetPeer() {
@@ -156,6 +164,9 @@ window.addEventListener('message', (e) => {
   if (e.data.cast === 'stop') {          // "Stop casting" in the PC app: tell the phone, then drop the stream
     if (pc && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'bye' }));
     resetPeer(); statusEl.textContent = 'Stopped';
+  } else if (e.data.cast === 'smooth') {
+    smoothPlay = !!e.data.on;
+    if (pc) pc.getReceivers().forEach(applyBuffer);
   } else if (e.data.cast === 'info') {   // the PC app's Stream info switch: show it here and tell the phone, so its switch follows
     setInfo(!!e.data.show);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stats-visible', show: !!e.data.show }));
@@ -172,9 +183,14 @@ document.addEventListener('mousemove', wakeCursor);
 
 // ---- stream info (resolution, fps, bitrate, decoder): off by default ----
 let showInfo = false, lastBytes = 0, lastAt = 0;
+// Frames actually put on screen, not just decoded: "29 fps received, 8 shown" means this computer can't draw them in time.
+let shown = 0;
+const countShown = () => { shown++; video.requestVideoFrameCallback(countShown); };
+if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(countShown);
 function setInfo(on) { showInfo = on; if (!on) $('info').style.display = 'none'; }
 setInterval(async () => {
   const box = $('info');
+  const shownFps = shown; shown = 0;          // this runs once a second
   if (!showInfo || !pc || !video.srcObject) { box.style.display = 'none'; return; }
   try {
     const rep = await pc.getStats();
@@ -185,11 +201,11 @@ setInterval(async () => {
         const now = st.timestamp, kbps = lastAt ? ((st.bytesReceived - lastBytes) * 8) / (now - lastAt) : 0;
         lastBytes = st.bytesReceived; lastAt = now;
         const codec = ((rep.get(st.codecId) || {}).mimeType || '').replace('video/', '');
-        line = `${st.frameWidth || 0}×${st.frameHeight || 0} · ${Math.round(st.framesPerSecond || 0)} fps · ${(kbps / 1000).toFixed(1)} Mbps · ${codec}` +
+        line = `${st.frameWidth || 0}×${st.frameHeight || 0} · ${Math.round(st.framesPerSecond || 0)} fps received, ${shownFps} shown · ${(kbps / 1000).toFixed(1)} Mbps · ${codec}` +
           (st.decoderImplementation ? ` · ${st.decoderImplementation}` : '');
       } else if (st.kind === 'audio') audio = ' · sound on';
     });
-    box.textContent = line + audio; box.style.display = line ? 'block' : 'none';
+    box.textContent = line + audio + (smoothPlay ? ' · smooth playback' : ''); box.style.display = line ? 'block' : 'none';
   } catch { box.style.display = 'none'; }
 }, 1000);
 

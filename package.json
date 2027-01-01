@@ -1,7 +1,7 @@
 {
   "name": "cast-app",
   "productName": "Nav Cast",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Mirror your screen and sound between a PC, a Fire TV and an Android phone over the local network",
   "private": true,
   "license": "MIT",
@@ -51,7 +51,8 @@
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
+      "perMachine": true,
+      "include": "assets/installer.nsh",
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

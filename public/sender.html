@@ -36,7 +36,9 @@
   .bg i:nth-child(3) { width: 55vmax; height: 55vmax; right: -16vmax; top: -24vmax; background: radial-gradient(circle, rgba(59,130,246,.50), transparent 64%); animation-duration: 22s; animation-delay: -4s; }
   .bg i:nth-child(4) { width: 50vmax; height: 50vmax; left: -18vmax; bottom: -22vmax; background: radial-gradient(circle, rgba(236,72,153,.32), transparent 64%); animation-duration: 29s; animation-delay: -15s; }
   @keyframes drift { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(9vw, 7vh) scale(1.12); } 100% { transform: translate(-6vw, 12vh) scale(.94); } }
-  body.casting .bg i { animation-play-state: paused; }  /* no extra GPU work while the screen is being captured */
+  /* No extra GPU work while the screen is captured or a received picture is shown. The drifting glows sit under blurred
+     glass panels, so each animation frame re-blurs them: an older Mac (Intel HD 5000) then can't draw the video in time. */
+  body.casting .bg i, body.receiving .bg i { animation-play-state: paused; }
   @media (prefers-reduced-motion: reduce) { .bg i { animation: none; } }
 
   /* ---- glass surface: clear body, gradient rim (brighter top-left and bottom-right), gloss on top ---- */
@@ -306,6 +308,10 @@
     <span class="txt">Stream info<small>Shown on the picture. Works while casting.</small></span>
     <input type="checkbox" class="sw" id="rxInfo">
   </label>
+  <label class="opt glass">
+    <span class="txt">Smooth playback<small>Plays about 1 s behind, so short Wi-Fi pauses don't freeze the picture. Best for videos.</small></span>
+    <input type="checkbox" class="sw" id="rxSmooth">
+  </label>
   <div class="note" style="margin-top:12px">Double-click the picture for full screen (Esc to leave). The phone and this PC must be on the same Wi-Fi.</div>
  </div>
 </section>
@@ -374,10 +380,12 @@ $('rxFull').onclick = () => $('rxFrame').requestFullscreen().catch(() => {});
 const toReceiver = (msg) => { try { $('rxFrame').contentWindow.postMessage(msg, location.origin); } catch {} };
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data) return;
+  if (e.data.cast === 'receiving') document.body.classList.add('receiving');
+  else if (e.data.cast === 'idle') document.body.classList.remove('receiving');
   if (e.data.cast === 'info') {          // switched on the phone: this switch follows
     $('rxInfo').checked = !!e.data.show; try { localStorage.setItem('navRxInfo', e.data.show ? '1' : '0'); } catch {}
   }
-  else if (e.data.cast === 'receiving') { showTab('receive'); $('rxStop').hidden = false; toReceiver({ cast: 'info', show: $('rxInfo').checked }); }
+  else if (e.data.cast === 'receiving') { showTab('receive'); $('rxStop').hidden = false; toReceiver({ cast: 'info', show: $('rxInfo').checked }); sendSmooth(); }
   else if (e.data.cast === 'idle') $('rxStop').hidden = true;
 });
 $('rxStop').onclick = () => { toReceiver({ cast: 'stop' }); $('rxStop').hidden = true; };
@@ -387,7 +395,12 @@ $('rxInfo').addEventListener('change', () => {
   toReceiver({ cast: 'info', show: $('rxInfo').checked });
   try { localStorage.setItem('navRxInfo', $('rxInfo').checked ? '1' : '0'); } catch {}
 });
-$('rxFrame').addEventListener('load', () => toReceiver({ cast: 'info', show: $('rxInfo').checked }));
+// Smooth playback: the received picture plays ~1 s behind, which hides short Wi-Fi pauses (an older Mac's Wi-Fi goes quiet
+// for ~1 s every 2 minutes). Off by default: a small delay feels better when you control the phone or computer.
+try { $('rxSmooth').checked = localStorage.getItem('navRxSmooth') === '1'; } catch {}
+function sendSmooth() { toReceiver({ cast: 'smooth', on: $('rxSmooth').checked }); }
+$('rxSmooth').addEventListener('change', () => { sendSmooth(); try { localStorage.setItem('navRxSmooth', $('rxSmooth').checked ? '1' : '0'); } catch {} });
+$('rxFrame').addEventListener('load', () => { toReceiver({ cast: 'info', show: $('rxInfo').checked }); sendSmooth(); });
 $('goApp').onclick = () => showTab('app');
 
 // ---- copy buttons for the receiver addresses ----
@@ -428,7 +441,9 @@ function drawQuality() {
   $('qdesc').textContent = $('quality').selectedOptions[0].dataset.desc;
 }
 drawQuality();
-try { if (localStorage.getItem('castSmooth') === '0') $('smooth').checked = false; } catch {}
+// Always smooth copies every captured frame through a canvas: cheap on a PC's GPU, too much for an older Mac's. On a Mac it
+// starts off; the switch still turns it on.
+try { const saved = localStorage.getItem('castSmooth'); $('smooth').checked = saved ? saved === '1' : !MAC; } catch {}
 $('smooth').addEventListener('change', () => { try { localStorage.setItem('castSmooth', $('smooth').checked ? '1' : '0'); } catch {} });
 
 const applyInfo = () => document.body.classList.toggle("hideinfo", !$("showInfo").checked);

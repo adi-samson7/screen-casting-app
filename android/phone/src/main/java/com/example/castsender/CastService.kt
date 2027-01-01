@@ -325,7 +325,10 @@ class CastService : Service() {
 
     private fun startMedia() {
         try {
-            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions())
+            // Rapid recovery: after a short Wi-Fi stall, probe the previous rate and jump back instead of climbing slowly from the
+            // minimum (measured on the PC app: full rate again in 3 s instead of 23-25 s)
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(applicationContext)
+                .setFieldTrials("WebRTC-BweRapidRecoveryExperiment/Enabled/").createInitializationOptions())
             val eglBase = EglBase.create().also { egl = it }
             val fb = PeerConnectionFactory.builder()
             if (audioWanted) {
@@ -404,6 +407,8 @@ class CastService : Service() {
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {          // LAN only: no STUN / TURN
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // Mark the packets as video (DSCP), so Wi-Fi routers that honour it (WMM) give them the video queue's airtime
+            enableDscp = true
         }
         val p = f.createPeerConnection(config, observer) ?: run { stopCasting("Could not create the connection"); return }
         pc = p
